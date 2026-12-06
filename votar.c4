@@ -138,12 +138,12 @@ model {
     // Capa Frontend
     bud = frontend "Boleta Única Digital (BUD)" {
       #e2e
-      technology "React.js / Ethers.js"
-      description "Interfaz para selección de candidatos, generación de claves ECC y firma de transacciones"
+      technology "React 19 / Vite / TypeScript / viem"
+      description "Interfaz para selección de candidatos, generación de claves ECC y firma EIP-712 de sufragios"
 
       auth = component "Módulo de Autenticación BUD" {
         technology "React Context / cookies HttpOnly"
-        description "Login de votante por Autogestión UTN server-side o Google OAuth/OIDC (VOTAR-523), según metodos_autenticacion. La sesión queda en votar_voter_access_token (HttpOnly, Secure, SameSite=Strict, TTL 30m, sin refresh). Google usa redirect y una cookie state cifrada AES-256-GCM de 5 min; el callback vuelve al origen frontend mediante rewrite"
+        description "Login de votante por Autogestión UTN server-side o Google OAuth/OIDC (VOTAR-523, requiere criterioHash=EMAIL), según metodos_autenticacion. Muestra observacionLogin configurable (VOTAR-454) y BudPopupAlertaDialog previo al wizard (VOTAR-524). La sesión queda en votar_voter_access_token (HttpOnly, Secure en prod, SameSite=Strict, TTL 30m, sin refresh). Google usa redirect y una cookie state cifrada AES-256-GCM (HKDF, SameSite=Lax, Secure, 5 min); el callback vuelve al origen frontend mediante rewrite"
       }
       ballot = component "Selector de Candidatos" {
         technology "React Component"
@@ -151,11 +151,11 @@ model {
       }
       selection = component "Confirmación de Boleta Única Digital" {
         technology "React Component / Fetch API"
-        description "Consulta la boleta digital del comicio y confirma el voto con clave idempotente. Envía solo hashes de recepción al backend; no persiste selección en claro"
+        description "Consulta la boleta digital del comicio y confirma el voto. Envía solo hashes/firmas al backend; no persiste selección en claro"
       }
       cryptoEngine = component "Generador Criptográfico" {
-        technology "Web Crypto API / @noble/secp256k1"
-        description "VOTAR-452: semilla aleatoria por (idEleccion, JWT sub) en localStorage → billetera efímera determinística (mismo nullifier en revoto LAST_WINS). Firma EIP-712; clave privada nunca persiste"
+        technology "Web Crypto API / @noble/secp256k1 / viem"
+        description "VOTAR-452/496: semilla aleatoria de 32 bytes por (idEleccion, JWT sub) en localStorage cifrada con AES-GCM 256-bit y CryptoKey no exportable en IndexedDB (navigator.locks + AAD). Deriva billetera efímera determinística, firma EIP-712 (domain v2 con candidateIds[]), genera secreto commit/reveal (VOTAR-377) y zeroiza la clave privada en RAM post-firma. Ante falla de descifrado verifica hasVoted on-chain (fail-closed)"
       }
       cooldownClock = component "Reloj de Cooldown Anclado" {
         technology "React / localStorage (VOTAR-449/452)"
@@ -163,29 +163,29 @@ model {
       }
       pendingCastRecovery = component "Recuperación de Cast Pendiente" {
         technology "sessionStorage (VOTAR-445)"
-        description "Reanuda waitForTransactionReceipt tras F5/tab reload; reconcilia consumo con registrarConsumo(votosObjetivo) idempotente (VOTAR-451)"
+        description "Reanuda waitForTransactionReceipt tras F5/tab reload; reconcilia consumo con POST /elecciones/:id/estado-revoto/consumo (votosObjetivo idempotente, VOTAR-451)"
       }
       proofRequester = component "Manejador de Pruebas" {
         technology "Fetch API"
-        description "Solicita el Merkle Proof correspondiente al API Backend"
+        description "Solicita el Merkle Proof correspondiente al API Backend (GET /elecciones/:id/merkle-proof)"
       }
       blockchainClient = component "Cliente Blockchain BUD" {
         technology "viem"
-        description "VOTAR-497: ya no arma un wallet ni estima gas. Pide un token de relayer con la sesión y envía el sufragio firmado en un POST anónimo (credentials omit). Si el relayer devolvió txHash, no reintenta el broadcast. El recibo se espera por RPC público. La firma del voto sigue siendo de la billetera efímera; VITE_PRIVATE_KEY no existe en el cliente"
+        description "VOTAR-497: ya no arma un wallet ni estima gas. Pide un token de relayer con la sesión (POST /relayer/autorizacion) y envía el sufragio firmado en un POST anónimo (credentials: omit a /relayer/cast). Si el relayer devolvió txHash, no reintenta el broadcast. Espera recibo por RPC público read-only (viem), lee getVoterState/hasVoted y ejecuta POSTs anónimos transaccion-publica y emitido-anonimo + POST /recibos/firmar (PDF client-side jsPDF). VITE_PRIVATE_KEY no existe en el cliente"
       }
     }
     
     panel = frontend "Panel de Administración" {
-      technology "React.js"
-      description "Interfaz para la gestión institucional del padrón y reglas electorales"
+      technology "React 19 / Vite / TypeScript / TanStack Router & Query"
+      description "Interfaz para la gestión institucional del padrón, reglas electorales, seguridad y ciclo de vida"
 
       adminAuth = component "Módulo de Autenticación admin" {
         technology "React / TanStack Router / cookies HttpOnly SameSite=Strict"
-        description "Login Panel de Gestión vía Autogestión UTN delegada al backend BFF (US-313). Sesión en votar_access_token y votar_refresh_token: HttpOnly, Secure en producción y SameSite=Strict (VOTAR-487); el logout limpia con los mismos atributos. El guard consulta user.role=election_admin desde /auth/login, /auth/me o /auth/refresh (la validación autoritativa del JWT y del rol ocurre en backend). Ante acceso forzado sin rol, sondea GET /elecciones para obtener HTTP 403 y auditoría backend antes de mostrar /403"
+        description "Login Panel de Gestión vía Autogestión UTN delegada al backend BFF (US-313) con 2FA TOTP obligatorio (VOTAR-458). Sesión en votar_access_token y votar_refresh_token: HttpOnly, Secure en producción y SameSite=Strict (VOTAR-487); el logout limpia con los mismos atributos. Incluye /configuracion/seguridad para gestión de sesiones activas, revocación global y bloqueo de autenticación PAUSER (VOTAR-492). Ante acceso forzado sin rol election_admin, sondea GET /elecciones para HTTP 403 y auditoría backend antes de /403"
       }
       voterManager = component "Cargador de Padrón" {
-        technology "React / PapaParse"
-        description "Permite cargar, validar y procesar la lista de votantes habilitados"
+        technology "React / SheetJS (xlsx)"
+        description "Permite previsualizar, validar y cargar padrones CSV/XLSX/XLS según criterioHash (DNI | EMAIL | DNI_Y_EMAIL)"
       }
       electionConfig = component "Configurador de Comicios" {
         technology "React / react-hook-form / Zod"
@@ -213,33 +213,33 @@ model {
       }
       documentosComicio = component "Menú Documentos del Comicio" {
         technology "React / jsPDF (client-side)"
-        description "VOTAR-374/375: descarga Acta de Apertura y Acta de Cierre (PDF generado en navegador). VOTAR-322: pestaña Históricos para comicios ARCHIVADA"
+        description "VOTAR-374/375: descarga Acta de Apertura y Acta de Cierre (PDF generado en navegador; Acta de Cierre registra hash SHA-256 vía POST /acta-cierre/hash antes de guardar). VOTAR-322: pestaña Históricos para comicios ARCHIVADA"
       }
       pausaComicioPanel = component "Control de Pausa de Emergencia" {
-        technology "React / n-of-m confirmación"
-        description "VOTAR-347/348: solicitar/confirmar pausa y reanudación. Bloquea BUD mientras pausada=true"
+        technology "React / 2-of-N confirmación PAUSER"
+        description "VOTAR-347/348: solicitar/confirmar pausa y reanudación (POST pausar/reanudar { razon } + GET pausar/estado). Bloquea BUD mientras pausada=true"
       }
     }
     
     dashboard = frontend "Dashboard Público" {
-      technology "React.js / Ethers.js"
+      technology "React 19 / Vite / TypeScript / viem"
       description "Plataforma de auditoría ciudadana y visualización de resultados en tiempo real"
 
       statsViewer = component "Visualizador de Resultados" {
-        technology "React / Recharts"
-        description "Secciones públicas: resumen, escrutinio (VOTAR-364), participación (VOTAR-365), re-voto (VOTAR-329), transacciones (VOTAR-373), padrón, oferta y estado. Polling periódico cuando el comicio está abierto"
+        technology "React / Recharts / Socket.IO"
+        description "Secciones públicas: resumen, escrutinio (VOTAR-364), participación (VOTAR-365), re-voto (VOTAR-329), transacciones (VOTAR-373), padrón, oferta y estado. Suscripción Socket.IO vía VITE_WS_URL + polling fallback (4s/5s/30s). Cero RPC directo"
       }
       transaccionesViewer = component "Historial de Transacciones" {
         technology "React / TanStack Query"
-        description "VOTAR-373: solapa /dashboard/transacciones — GET transacciones-publica (PostgreSQL). Sin eth_getLogs ni RPC directo desde el navegador"
+        description "VOTAR-373: solapa /dashboard/transacciones — GET /elecciones/:id/transacciones-publica (PostgreSQL, polling 30s). Sin eth_getLogs ni RPC directo desde el navegador"
       }
       participacionExporter = component "Exportador PNG Participación" {
         technology "html-to-image / Recharts (VOTAR-376)"
         description "Botón «Exportar PNG» en /dashboard/participacion — captura la curva de afluencia sin round-trip al servidor"
       }
       localVerifier = component "Verificador de Voto" {
-        technology "React / Merkle-Lib"
-        description "Permite al ciudadano verificar de manera offline/online que su voto fue computado"
+        technology "React / viem"
+        description "VOTAR-360/439: ruta pública /verificar/:txHash. Consulta directamente RPC read-only (getTransactionReceipt + ElectionFactory.getElection + getBlock) para verificar inclusión de SignedVoteCast sin enviar el txHash al backend"
       }
     }
 
@@ -247,35 +247,35 @@ model {
     api = backend "API Backend" {
       #offchain
       technology "NestJS 11 / TypeORM / PostgreSQL 16"
-      description "Motor off-chain de desvinculación de identidad, construcción de Árboles de Merkle, validación de reglas electorales y orquestación del ciclo de vida del comicio (Ley 25.326 PII nunca toca on-chain). Expone módulos: elección, padrón, voto, escrutinio, dashboard-publico"
+      description "Motor off-chain de desvinculación de identidad, construcción de Árboles de Merkle, validación de reglas electorales y orquestación del ciclo de vida del comicio (Ley 25.326 PII nunca toca on-chain). Expone 23 módulos NestJS (elección, padrón, voto, escrutinio, dashboard-publico, entidad-firmas, relayer, vault, etc.)"
 
       apiRouter = component "Controlador de Rutas API" {
-        technology "Express / FastAPI / OpenAPI 3.1"
-        description "Expone endpoints REST versionados para BUD, Panel y Dashboard. Rate limiting + CORS"
+        technology "NestJS 11 (Express) / Swagger OpenAPI 3 (/api/docs)"
+        description "Expone endpoints REST para BUD, Panel y Dashboard. Rate limiting por tier (auth/vote/public/global) + CORS"
       }
-      jwtValidator = component "Validador JWT / OIDC" {
-        technology "NestJS Passport JWT + Autogestión UTN (US-313)"
-        description "US-313 (interino): valida credenciales contra API Autogestión UTN server-side (POST /login + fetch Basic; no hay callback OAuth en el browser) y emite JWT propio (HS256) con claim role (election_admin | voter) en cookies HttpOnly, Secure en producción y SameSite=Strict (VOTAR-487). RolesGuard devuelve 403 y dispara auditLogger. Objetivo futuro: validar tokens OIDC vía JWKS del SSO institucional"
+      jwtValidator = component "Validador JWT / JWKS / 2FA / Sesiones" {
+        technology "NestJS Passport JWT (RS256/JWKS) + 2FA TOTP + Autogestión UTN"
+        description "VOTAR-313/314/458/492: valida credenciales contra API Autogestión UTN server-side (POST /login + fetch Basic), exige 2FA TOTP para autoridades y emite JWT RS256 firmados con JWT_PRIVATE_KEY (expone GET /auth/.well-known/jwks.json o valida JWKS remoto JWT_JWKS_URI). Cookies HttpOnly, Secure en prod y SameSite=Strict (VOTAR-487). JwtStrategy valida claim sid contra refresh_session; SessionAdminController + AuthLockdownGuard implementan revocación masiva y bloqueo ante incidentes"
       }
       googleOidcService = component "Google OIDC Service (VOTAR-523)" {
         technology "NestJS / OAuth 2.0 / JWT / JWKS / AES-256-GCM"
-        description "Genera state+nonce, sella la cookie state, intercambia code por id_token, valida la firma con JWKS cacheado y crea la sesión sólo si el email verificado pertenece al padrón del comicio"
+        description "Genera state+nonce, sella la cookie state (HKDF AES-256-GCM, SameSite=Lax, 5 min), intercambia code por id_token, valida firma con JWKS cacheado (1h) y email_verified, y crea sesión de votante sólo si el comicio usa criterioHash=EMAIL y el correo pertenece al padrón"
       }
       rulesEngine = component "Motor de Reglas Electorales" {
-        technology "TypeScript / Pydantic"
+        technology "NestJS / TypeScript (RulesEngineModule)"
         description "Valida reglas de negocio antes de oficializar: mínimo de candidatos, voto en blanco habilitado, ventanas temporales, bajas/sucesiones bloqueadas tras inicio, y política de voto múltiple (revoteEnabled, maxVotesPerVoter ≥1, minIntervalSeconds ≥0, coherencia con ventana del comicio)"
       }
       revotePolicyService = component "Servicio de Política de Re-voto" {
-        technology "Node.js Service / TypeORM"
-        description "VOTAR-328/451/452: persiste registro_intento_sufragio; registrarConsumo con lock pessimista + votosObjetivo idempotente; gate cooldown off-chain (HTTP 429). claveIntento = hash opaco JWT sub"
+        technology "NestJS Service / TypeORM"
+        description "VOTAR-328/451/452: persiste registro_intento_sufragio; registrarConsumo con lock pessimista + votosObjetivo idempotente; gate cooldown off-chain (HTTP 429). claveIntento = votanteHash"
       }
       archivarComicioService = component "Archivado de Comicios (VOTAR-322)" {
         technology "NestJS Service"
         description "POST /archivar: CERRADA → ARCHIVADA solo en PostgreSQL. Prohibido escribir en Sepolia. Endpoints públicos del dashboard intactos"
       }
       pausaComicioService = component "Pausa/Reanudación de Emergencia (VOTAR-347)" {
-        technology "NestJS / BlockchainService"
-        description "n-of-m PAUSER_ROLE: pause(reason)/unpause() en BallotContract + VoteRegistry; persiste eleccion.pausada. AuditView sigue legible"
+        technology "NestJS / TypeORM / BlockchainService"
+        description "Quórum 2-of-N PAUSER_ROLE vía solicitud_pausa / confirmacion_pausa (solicitarPausa, solicitarReanudacion, obtenerEstadoPendiente con { razon }); al alcanzar quórum ejecuta pause(reason)/unpause() en BallotContract + VoteRegistry y actualiza eleccion.pausada. AuditView sigue legible"
       }
       actaAperturaService = component "Compilador Acta de Apertura (VOTAR-374)" {
         technology "NestJS Service"
@@ -283,35 +283,35 @@ model {
       }
       actaCierreService = component "Compilador Acta de Cierre (VOTAR-375)" {
         technology "NestJS Service"
-        description "GET /acta-cierre: escrutinio final + participación + verificación on-chain. PDF client-side con plantilla configurable"
+        description "GET /acta-cierre: escrutinio final + participación + verificación on-chain. POST /acta-cierre/hash registra el SHA-256 del PDF generado client-side antes de descargar"
       }
       electoralImageService = component "Almacenamiento de Imágenes Electorales (VOTAR-466)" {
         technology "NestJS Service / sharp / PostgreSQL bytea"
-        description "Reemplaza el disco local del contenedor (/uploads), que perdía archivos al recrear el contenedor mientras la fila de dominio persistía. Normaliza y optimiza a WebP con presupuesto de tamaño por tipo (candidato-foto, lista-logo, logo-institucional); persiste los bytes en imagen_electoral. GET /imagenes/:idImagen sirve el contenido, público, con ETag/Cache-Control immutable"
+        description "Reemplaza el disco local del contenedor (/uploads). Normaliza y optimiza a WebP con presupuesto de tamaño por tipo (candidato-foto, lista-logo, logo-institucional); persiste los bytes en imagen_electoral. GET /imagenes/:idImagen sirve el contenido público con ETag/Cache-Control immutable"
       }
       relayerService = component "Relayer de gas (VOTAR-497)" {
-        technology "NestJS Service / ethers v6 / RELAYER_PRIVATE_KEY"
-        description "Paga el gas de castSignedVote para que la clave transmisora no esté en el bundle. POST /relayer/autorizacion (JWT votante, sin cuerpo de voto) emite un token opaco de un solo uso; la BD guarda solo sha256. POST /relayer/cast es anónimo (sin cookie): consume el token, arma la Merkle proof en el servidor y hace broadcast. No persiste votante_hash, nullifier, selección ni txHash. Si el fallo es previo al submit, libera el token. El contrato no exige un rol de relayer: msg.sender solo paga gas"
+        technology "NestJS Service / ethers v6 (EthersRelayBroadcaster)"
+        description "Paga el gas de castSignedVote para que la clave transmisora no esté en el cliente. POST /relayer/autorizacion (JWT votante, sin voto) valida padrón y política de revoto, y persiste token_hash=sha256 + clave_intento (votanteHash) en relayer_capacidad. POST /relayer/cast es anónimo (sin cookie): consume el token, arma Merkle proof en servidor, hace broadcast vía NonceManager + staticCall + estimateGas*1.1, invoca registrarConsumo e invalida EscrutinioCacheService. No persiste nullifier, selección ni txHash. Libera el token si falla pre-submit"
       }
       vaultService = component "Vault de secretos (VOTAR-497)" {
         technology "AES-256-GCM / KMS / hidratación pre-NestFactory"
-        description "Clasifica PRIVATE_KEY, RELAYER_PRIVATE_KEY, VALIDATOR_PRIVATE_KEY, FAUCET_MASTER_PRIVATE_KEY, JWT_PRIVATE_KEY y BACKUP_ENCRYPTION_KEY. En runtime real superpone los valores del vault sobre process.env antes de crear la app, así ConfigService no lee un .env en claro. Producción rechaza SECRETS_VAULT_PROVIDER=env"
+        description "Clasifica PRIVATE_KEY, RELAYER_PRIVATE_KEY, VALIDATOR_PRIVATE_KEY, FAUCET_MASTER_PRIVATE_KEY, JWT_PRIVATE_KEY y BACKUP_ENCRYPTION_KEY. En runtime real superpone los valores del vault sobre process.env antes de crear la app. Producción rechaza SECRETS_VAULT_PROVIDER=env"
       }
       entidadFirmas = component "Entidad de Firmas Digitales — Tercero de Confianza (VOTAR-377)" {
         technology "NestJS Service / ethers v6 EIP-712 / VALIDATOR_PRIVATE_KEY"
-        description "Certifica con una firma institucional ECDSA (Ley 25.506) que el emisor de un sufragio pertenece al padrón habilitado, sin poder vincular su identidad con la selección (Blind Signing). Esquema de dos fases: FASE 1 autenticada (JWT votante) — valida padrón y registra keccak256(secreto) en credencial_validacion, sin votante_hash; FASE 2 anónima (sin cookie) — revela el secreto + payload completo y devuelve la firma EIP-712 Validation. BallotContract rechaza on-chain todo voto sin esta firma. Clave dedicada, distinta de la operativa (PRIVATE_KEY)"
+        description "Certifica con firma institucional ECDSA (Ley 25.506) que el emisor pertenece al padrón habilitado, sin poder vincular identidad con selección (Blind Signing). FASE 1 autenticada (JWT votante): registra keccak256(secreto) en credencial_validacion y contador en emision_credencial; FASE 2 anónima (credentials: omit): revela secreto + payload (candidateIds[]) y devuelve firma EIP-712 Validation (domain v2). BallotContract rechaza on-chain todo voto sin esta firma"
       }
-      rpcFailover = component "Cliente RPC con Failover (VOTAR-386)" {
-        technology "ethers v6 / viem FallbackProvider"
-        description "Rotación Infura→Alchemy→QuickNode ante 429, timeout >15s o error de red. VOTAR-515 agrega reintentos tras una rotación completa con backoff exponencial+jitter y verificación de skew de bloque"
+      rpcFailover = component "Cliente RPC con Failover (VOTAR-386/515)" {
+        technology "ethers v6 (FailoverJsonRpcProvider)"
+        description "Rotación automática entre SEPOLIA_RPC_URL y SEPOLIA_RPC_FALLBACK_URLS ante 429, timeout (800ms default) o error de red, verificando block skew ≤5. VOTAR-515 agrega hasta 3 reintentos tras rotación completa con backoff exponencial (250–4000ms) + jitter; nunca reintenta 401/403. Headers CF-Access restringidos al endpoint primario"
       }
       rpcResponseCache = component "Caché de Respuestas RPC (VOTAR-515)" {
-        technology "Map en memoria / JSON-RPC"
-        description "Cachea chainId, blockNumber y lecturas fijadas a bloque; coalesce requests idénticos en vuelo. Las respuestas próximas al head usan TTL corto y sólo pasan a inmutables tras la profundidad de finalidad; nunca cachea escrituras ni eth_call latest"
+        technology "Map en memoria (max 500 entradas) / JSON-RPC"
+        description "Cachea chainId, blockNumber y lecturas fijadas a bloque; coalesce requests idénticos en vuelo. Respuestas near-head usan TTL 2000ms y pasan a inmutables tras 64 bloques de finalidad; nunca cachea escrituras ni eth_call latest"
       }
       dashboardGateway = component "Gateway Dashboard en Tiempo Real (VOTAR-518)" {
-        technology "NestJS WebSocket / Socket.IO"
-        description "Mantiene una sala de aviso por comicio siempre disponible y otra sala de resultados sujeta a visibilidad. Emite dashboard:actualizado sin conteos para refrescar participación, re-voto, transacciones y estado aun con Resultados ocultos"
+        technology "NestJS WebSocket / Socket.IO (/elecciones)"
+        description "Mantiene sala de avisos (dashboard-aviso:{id}) siempre disponible y sala de resultados (eleccion:{id}) sujeta a visibilidad. Emite dashboard:actualizado sin conteos (EscrutinioPoller cada 4s) y eventos de ciclo de vida (abierta, cerrada, pausada, reanudada, archivada, merkle-publicado, transaccion-en-progreso/fallida)"
       }
       serverMetrics = component "Métricas del Servidor (VOTAR-512)" {
         technology "NestJS middleware / logs agregados"
@@ -323,87 +323,87 @@ model {
       }
       backupService = component "Respaldos PostgreSQL cifrados (VOTAR-388)" {
         technology "NestJS scheduler / pg_dump / AES-256-GCM"
-        description "Volcado diario comprimido (gzip configurable) en hora de baja carga → AES-256-GCM + .sha256. Copia opcional a BACKUP_REMOTE_DIR y poda local/remota aislada por prefijo con retención ≥30d; una falla de retención remota no invalida el backup local"
+        description "Volcado diario comprimido (gzip nivel 6) a hora de baja carga (default 03:00) → AES-256-GCM + .sha256. Copia opcional a BACKUP_REMOTE_DIR y poda aislada por prefijo ≥30d; alerta mail a ALERT_EMAIL_TO ante fallo"
       }
       lifecycleManager = component "Gestor de Ciclo de Vida Electoral" {
-        technology "Node.js Service"
-        description "VOTAR-320/321: crea, abre y cierra comicios (manual POST /abrir|/cerrar + schedulers por fechaInicio/fechaFin). En apertura sincroniza setElectionWindow + OPEN; en cierre sincroniza CLOSED, congela snapshot del dashboard (mostrar_resultados_tiempo_real=false) y emite WebSocket. Intentos de voto post-cierre → HTTP 410 Gone"
+        technology "NestJS Service + Schedulers"
+        description "VOTAR-320/321: abre y cierra comicios (manual POST /abrir|/cerrar + schedulers por fechaInicio/fechaFin). En apertura sincroniza setElectionWindow + OPEN y registra candidatos; en cierre sincroniza CLOSED, congela snapshot (mostrar_resultados_tiempo_real=false + ParticipacionSnapshot congelado=true) y emite WebSocket. Intentos de voto post-cierre → HTTP 410 Gone"
       }
       voterCsvProcessor = component "Procesador de Padrón" {
-        technology "PapaParse / Pandas + Joi"
-        description "Parsea CSV, normaliza identidades, deduplica, calcula hash de cada votante (sin almacenar PII en claro) y entrega listado al merkleBuilder"
+        technology "csv-parse / SheetJS (xlsx)"
+        description "Parsea CSV/XLSX/XLS, normaliza identidades, deduplica, calcula hash Keccak-256 según criterioHash (DNI | EMAIL | DNI_Y_EMAIL, sin salt) y entrega hojas al merkleBuilder"
       }
       identityDecoupler = component "Servicio de Desvinculación de Identidad" {
-        technology "Node.js Crypto / cryptography (Py)"
-        description "Garantiza separación criptográfica identidad→voto: emite credencial anónima vinculada a la hoja Merkle del votante autenticado; no persiste la asociación (compliance Ley 25.326)"
+        technology "js-sha3 (Keccak-256) / node:crypto"
+        description "Garantiza separación criptográfica identidad→voto: hashea identidades al importar padrón (sin almacenar texto plano ni nombre) y desacopla emisión de credenciales de su consumo anónimo (Ley 25.326)"
       }
       merkleBuilder = component "Constructor de Árboles de Merkle" {
         technology "@openzeppelin/merkle-tree (StandardMerkleTree)"
-        description "VOTAR-334: construye árbol Merkle Keccak-256 determinístico al importar CSV; persiste raíz + tree_dump en MERKLE_TREE; expone GET /padron/merkle y GET /votantes/:hashHoja/proof (admin). VOTAR-354: GET /elecciones/:id/merkle-proof (voter autenticado, JWT). Proofs on-demand, NO persistidas por votante (lineamientos §7.1)"
+        description "VOTAR-334: construye árbol Merkle Keccak-256 determinístico al importar padrón; persiste raíz + tree_dump en MERKLE_TREE; expone GET /padron/merkle y GET /votantes/:hashHoja/proof (admin). VOTAR-354: GET /elecciones/:id/merkle-proof (voter JWT). Proofs on-demand, NO persistidas por votante"
       }
       merklePublisherService = component "Publicador Merkle On-Chain (US-335)" {
         technology "NestJS BlockchainModule / ethers v6"
-        description "POST /elecciones/:id/padron/merkle/publicar: firma publishRoot(electionId, root) en MerkleRootStore (MERKLE_UPDATER_ROLE), persiste tx_hash en MERKLE_TREE y emite RootPublished"
+        description "POST /elecciones/:id/padron/merkle/publicar: firma publishRoot(electionId, root) en MerkleRootStore (MERKLE_UPDATER_ROLE), persiste tx_hash en MERKLE_TREE y emite RootPublished + WS eleccion:merkle-publicado"
       }
       padronModule = component "Módulo Padrón (NestJS)" {
         technology "NestJS 11 / TypeORM"
-        description "Import CSV (US-330/331), GET /padron/merkle (VOTAR-334), POST /padron/merkle/publicar (US-335). Merkle proofs on-demand sin persistir PII"
+        description "Import CSV/Excel (US-330/331), GET /padron/merkle (VOTAR-334), POST /padron/merkle/publicar (US-335). Merkle proofs on-demand sin persistir PII"
       }
-      reportGenerator = component "Generador de Reportes Institucionales" {
-        technology "Node.js / ReportLab"
-        description "Emite documentación oficial: acta de apertura/cierre, padrón firmado, reporte de participación. Consume eventos on-chain + datos relacionales"
+      reportGenerator = component "Generador de Documentación y Recibos" {
+        technology "NestJS DTOs + jsPDF client-side"
+        description "Compila datos de actas de apertura/cierre (GET /acta-apertura, GET /acta-cierre), registra hash SHA-256 de acta de cierre (POST /acta-cierre/hash) y firma/verifica recibos de votación (POST /recibos/firmar, GET /recibos/verificar/:txHash)"
       }
       auditLogger = component "Registro de Auditoría (Audit Log)" {
-        technology "TypeORM / PostgreSQL append-only"
-        description "Registra ACCESO_DENEGADO (actor, IP, endpoint, timestamp) ante HTTP 403 por rol insuficiente (US-313); el modelo contempla otros eventos críticos (LOGIN, PADRON_CARGADO, COMICIO_ABIERTO, etc.) para evolución posterior. Inmutable a nivel aplicación"
+        technology "TypeORM / PostgreSQL append-only (triggers VOTAR-372)"
+        description "Bitácora inmutable con encadenamiento de hashes (VOTAR-370) para los 17 TipoEventoAudit (LOGIN, ACCESO_DENEGADO, VOTO_EMITIDO anónimo, CREDENCIAL_VALIDACION_EMITIDA, FIRMA_VALIDACION_EMITIDA, RELAYER_*, SESION_REVOCADA, BLOQUEO_AUTENTICACION, etc.)"
       }
       eleccionModule = component "Módulo Elección (NestJS)" {
         technology "NestJS 11 / TypeORM"
-        description "POST /elecciones: crea comicio en BORRADOR (elección, boleta, categorías/roles, configuracion_comicio, configuracion_datos_candidato) en transacción ACID sin escrituras Sepolia. Valida fechas futuras, roles y auth (422). Sanitiza entrada. Subdominios lista/ y candidato/: CRUD, oficialización list_id (US-316 + US-318)"
+        description "POST /elecciones: crea comicio en BORRADOR en transacción ACID sin escrituras Sepolia; DELETE con softRemove (fecha_eliminacion, VOTAR-486). Subdominios lista/, candidato/, configuracion-comicio/ y pausa/: CRUD, oficialización list_id, popup alerta y quórum PAUSER"
       }
       votoModule = component "Módulo Voto (NestJS)" {
         technology "NestJS 11 / TypeORM"
-        description "GET /elecciones/:idEleccion/boleta-digital y GET .../merkle-proof (VOTAR-354). VOTAR-379: sin POST votos/confirmar ni tabla puente identidad↔voto; sufragio solo on-chain. VOTAR-373: POST .../votos/transaccion-publica (txHash anónimo, credentials omit). VOTAR-321: si el comicio está CERRADA/ESCRUTADA responde HTTP 410 Gone"
+        description "GET /elecciones/:idEleccion/boleta-digital, GET .../merkle-proof (VOTAR-354), GET/POST .../estado-revoto. VOTAR-379: sin tabla puente identidad↔voto; sufragio solo on-chain vía relayer. POST .../votos/transaccion-publica y .../votos/emitido-anonimo (credentials: omit). Post-cierre → HTTP 410 Gone (VOTAR-321)"
       }
       transaccionBlockchainIndexer = component "Indexador de Transacciones (VOTAR-373)" {
         technology "NestJS Service / TypeORM"
-        description "Append-only en transaccion_blockchain. Escritura: ops admin post-tx + POST transaccion-publica (1× getTransactionReceipt). Lectura: GET transacciones-publica sin eth_getLogs"
+        description "Append-only en transaccion_blockchain. Escritura: ops admin post-tx + POST transaccion-publica (1× getTransactionReceipt). Lectura: GET transacciones-publica y serie temporal de revoto sin eth_getLogs"
       }
       dataAccess = component "Acceso a Datos (DAO)" {
-        technology "Prisma / SQLAlchemy"
-        description "Gestiona consultas y escrituras a la Base de Datos Relacional con transacciones ACID. VOTAR-498: TLS estricto vía resolveDatabaseSsl (fail-closed en producción) + encryptedColumn sobre columnas sensibles"
+        technology "TypeORM 0.3 / PostgreSQL (pg)"
+        description "Gestiona consultas y escrituras a la Base de Datos Relacional con transacciones ACID. VOTAR-498: TLS estricto vía resolveDatabaseSsl (fail-closed en producción) + encryptedColumn AES-256-GCM sobre columnas sensibles"
       }
     }
 
     db = database "Base de Datos Relacional" {
       #offchain
       technology "PostgreSQL 16"
-      description "Persistencia de configuración institucional, padrón hasheado y bitácora de auditoría. NO almacena votos ni vínculo identidad→sufragio. VOTAR-498: TLS obligatorio (ssl=on, verify-ca/verify-full en producción), autoridad_electoral.totp_secret/nombre y refresh_session.email/nombre cifrados AES-256-GCM en reposo, pg_hba.conf restringe el acceso al backend + firewall de host (back/deploy/postgres/, back/deploy/firewall/)"
+      description "25 entidades TypeORM: configuración institucional, padrón hasheado, sesiones, pausa 2-of-N, credenciales/capacidades desacopladas y bitácora append-only. NO existen tablas VOTANTE, VOTO, BILLETERA_EFIMERA ni REGISTRO_NULLIFIER. VOTAR-498: TLS obligatorio (ssl=on, verify-ca/verify-full en prod), autoridad_electoral.totp_secret/nombre y refresh_session.email/nombre cifrados AES-256-GCM en reposo, pg_hba.conf + firewall de host"
 
-      electionSchema = component "Esquema de Comicios" {
+      electionSchema = component "Esquema de Comicios, Pausa y Seguridad" {
         technology "PostgreSQL Schema"
-        description "Tablas eleccion y configuracion_comicio: métodos de autenticación, política de re-voto, visibilidad del dashboard y popup_alerta_{habilitado,titulo,descripcion}. Ventanas y direcciones on-chain se asignan sólo post-borrador"
+        description "eleccion (con fecha_eliminacion, observacion_login), configuracion_comicio (permitir_voto_nulo, visibilidad dashboard, popup_alerta_*), solicitud_pausa, confirmacion_pausa, configuracion_sistema (actas, auth_bloqueo_*), autorizaciones/sesiones (autoridad_electoral, refresh_session) e imagen_electoral"
       }
       candidateSchema = component "Esquema de Categorías y Listas" {
-        technology "PostgreSQL Schema (candidateSchema)"
-        description "Boleta, categorías, listas (list_id post-oficialización), candidatos (datos_adicionales JSONB), configuracion_datos_candidato y campo_datos_candidato"
-      }
-      voterSchema = component "Esquema de Padrón" {
         technology "PostgreSQL Schema"
-        description "PADRON_ELECTORAL (hash_padron, criterio_hash DNI|EMAIL), PADRON_VOTANTE (hash_hoja, indice_hoja), MERKLE_TREE (merkle_root, tree_dump jsonb, tx_hash_publicacion)"
+        description "boleta, categoria, lista (list_id post-oficialización), candidato (datos_adicionales JSONB), configuracion_datos_candidato y campo_datos_candidato"
+      }
+      voterSchema = component "Esquema de Padrón, Firmas y Relayer" {
+        technology "PostgreSQL Schema"
+        description "padron_electoral (hash_padron, criterio_hash DNI|EMAIL|DNI_Y_EMAIL), padron_votante (hash_hoja, indice_hoja), merkle_tree, registro_intento_sufragio, credencial_validacion, emision_credencial y relayer_capacidad"
       }
       auditLogSchema = component "Esquema de Audit Log" {
         technology "PostgreSQL Schema (append-only)"
-        description "Bitácora inmutable. VOTAR-379: VOTO_EMITIDO sin IP/UA/session/votanteHash; ip_origen nullable"
+        description "audit_log inmutable (triggers PG VOTAR-372). VOTAR-379: VOTO_EMITIDO sin IP/UA/session/votanteHash; ip_origen nullable"
       }
-      transaccionBlockchainSchema = component "Esquema Transacciones On-Chain (VOTAR-373)" {
+      transaccionBlockchainSchema = component "Esquema Blockchain y Snapshots (VOTAR-373/433)" {
         technology "PostgreSQL Schema"
-        description "transaccion_blockchain: hash, bloque, evento, descripción pública. Sin FK a votante/nullifier"
+        description "contrato_blockchain (ElectionFactory), transaccion_blockchain (índice público sin nullifier/voterHash) y participacion_snapshot (muestras periódicas y congelado=true al cierre)"
       }
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // Capa Descentralizada — Ecosistema On-Chain (reworked)
+    // Capa Descentralizada — Ecosistema On-Chain
     // ─────────────────────────────────────────────────────────────────
     contracts = smartcontract "Ecosistema On-Chain" {
       #web3
@@ -411,70 +411,45 @@ model {
       description "Contratos inteligentes que implementan la lógica electoral inmutable: validación de padrón vía Merkle, verificación de Firma Digital (Ley 25.506), unicidad del voto con regla ‘último voto cuenta’, escrutinio público y auditoría on-chain"
 
       // ── Patrón Factory ──────────────────────────────────────────────
-      // Estándar (Uniswap V2/V3, Aragon) para instanciar contratos hijos
-      // sin acoplamiento directo entre autoridad y contratos de elección.
       electionFactory = component "ElectionFactory.sol" {
         #web3
-        technology "Solidity / UUPS Proxy Factory"
-        description "Despliega y registra instancias de BallotContract + VoteRegistry + TallyContract + AuditView por comicio. Recibe struct RevoteConfig{bool enabled; uint16 maxVotesPerVoter; uint32 minIntervalSeconds; TallyPolicy policy} en createElection() e inmutabiliza la política tras apertura. Solo DEFAULT_ADMIN_ROLE (Multisig). Emite ElectionCreated(electionId, ballot, tally, revoteConfig)"
+        technology "Solidity / CREATE Factory (no upgradeable)"
+        description "Despliega por comicio (CREATE estándar, no proxy) instancias de VoteRegistry + BallotContract + AuditViewContract y cablea roles. Recibe struct RevoteConfig{bool enabled; uint16 maxVotesPerVoter; uint32 minIntervalSeconds; TallyPolicy policy} en createElection() e inmutabiliza con lockConfig(). Solo DEFAULT_ADMIN_ROLE. Emite ElectionCreated(electionId, ballot, voteRegistry, auditView, revoteConfig)"
       }
 
       // ── Contrato de Votación Principal ──────────────────────────────
-      // Separado para cumplir responsabilidad única.
-      // Patrón CEI + ReentrancyGuard + Pausable.
       ballotContract = component "BallotContract.sol" {
         #web3
         technology "Solidity / VotarAccessControl + MerkleProof + EIP-712 (OZ v5)"
-        description "VOTAR-357/358/377/474: castSignedVote(SignedVoteInput, merkleProof, signature, validatorSignature) valida Merkle + EIP-712 del votante (domain v2 con candidateIds[]) + firma institucional (VALIDATOR_ROLE). VOTAR-341: enforceRevotePolicy → RevoteDisabled si !VoteRegistry.revoteEnabled y nullifier ya votó. VOTAR-321: ElectionClosed si CLOSED/TALLIED o block.timestamp >= endTime. VOTAR-346/474: delega recordVote(candidateIds[]) a VoteRegistry (voterHash=nullifier). Emite SignedVoteCast (recibo). Leaf = standardLeafHash(bytes32). whenNotPaused. castVote legacy eliminado."
+        description "VOTAR-357/358/377/474: castSignedVote(SignedVoteInput, merkleProof, signature, validatorSignature) valida Merkle + EIP-712 del votante (domain v2 con candidateIds[]) + firma institucional (VALIDATOR_ROLE). VOTAR-341/451/452: anti-doble-voto por voterLeaf (AlreadyVoted), enforceRevotePolicy (RevoteDisabled / RetryTooSoon / MaxVotesReached). VOTAR-321: ElectionClosed si CLOSED/TALLIED o block.timestamp >= endTime. Delega recordVote(candidateIds[]) a VoteRegistry. Emite SignedVoteCast. Leaf = standardLeafHash(bytes32). whenNotPaused"
       }
 
       // ── Registro de Votos (estado canónico de sufragios) ────────────
-      // Reemplaza al simple NullifierRegistry para soportar la regla de
-      // negocio "Unicidad del voto": un votante puede re-emitir; solo
-      // cuenta el último voto registrado antes del cierre.
       voteRegistry = component "VoteRegistry.sol" {
         #web3 #security
         technology "Solidity / VotarAccessControl (VOTAR-346/350)"
-        description "Registro canónico keyed por voterHash anónimo (nullifier). VOTAR-474: recordVote(electionId, voterHash, candidateIds[]) incrementa el tally de cada id (máx. 32; sin duplicados). Emite 1 VoteCast/boleta (candidateId=primer id) + VoteUpdated por id agregado/quitado. Tallies O(1) incl. VOTO_BLANCO/VOTO_NULO. VOTAR-341: revoteEnabled inmutable (default false) → RevoteDisabled en segundo voto; overwrite solo si true (VOTAR-344). VOTAR-329: _totalRevotes + getRevoteStats. VOTAR-350 views: getParticipationStats, getVotesByCandidate, verifyReceipt. Pause no bloquea lecturas. 1 registry/comicio"
-      }
-
-      // ── Contador / Escrutinio ───────────────────────────────────────
-      // Contadores incrementales con compensación (decrementar viejo,
-      // incrementar nuevo) para soportar re-voto en O(1) sin recorrer
-      // el VoteRegistry completo.
-      tallyContract = component "TallyContract.sol" {
-        #web3
-        technology "Solidity Smart Contract"
-        description "Mantiene mapping(electionId => mapping(candidateId => uint256)) con contadores actualizados por delta en cada castVote (incluye contadores reservados para blanco y nulo). Expone resultados parciales/finales vía view functions consumidas por Dashboard"
+        description "Registro canónico keyed por voterHash anónimo (nullifier). VOTAR-474: registerCandidates() sella allowlist; recordVote(electionId, voterHash, candidateIds[]) incrementa tally de cada id (máx. 32; sin duplicados). Emite 1 VoteCast/boleta + VoteUpdated por id agregado/quitado (sentinela SIN_VOTO_PREVIO). Tallies O(1) incl. VOTO_BLANCO/VOTO_NULO. revoteEnabled inmutable (default false). VOTAR-329: _totalRevotes + getRevoteStats. VOTAR-350 views: getParticipationStats, getVotesByCandidate, verifyReceipt. Pause no bloquea lecturas"
       }
 
       // ── Contrato de Verificación y Auditoría Pública ────────────────
-      // Capa view/pure desacoplada del estado mutable, según Scope:
-      // "Smart Contract de Verificación y Auditoría Pública".
       auditViewContract = component "AuditViewContract.sol" {
         #web3
         technology "Solidity Smart Contract (view) — VOTAR-350"
-        description "Fachada pública sin gas para auditores: getElectionState(electionId), getParticipationStats → (totalVotes, blankVotes, nullVotes), getVotesByCandidate(electionId, candidateId) → 0 si desconocido, verifyReceipt(receiptHash) → bool (ancla nullifier/voterHash, sin identidad), getRevoteStats(electionId) → (totalRevotes, uniqueVoters, overwriteRatio WAD) — VOTAR-329. Delega a MerkleRootStore + VoteRegistry. Sin whenNotPaused: lecturas disponibles con registro en pausa (UAT-04)"
+        description "Fachada pública sin gas para auditores: getElectionState(electionId), getParticipationStats, getVotesByCandidate(electionId, candidateId) → 0 si desconocido, verifyReceipt(receiptHash), isVotableCandidate, isCandidateSetSealed, getRevoteStats (VOTAR-329). Delega a MerkleRootStore + VoteRegistry. Sin whenNotPaused: lecturas disponibles con registro en pausa (UAT-04)"
       }
 
       // ── Almacenamiento de Merkle Roots ───────────────────────────────
       merkleRootStore = component "MerkleRootStore.sol" {
         #web3
         technology "Solidity Smart Contract (US-335/336/321)"
-        description "Almacena Merkle Roots por electionId (MERKLE_UPDATER_ROLE). publishRoot() + RootPublished. VOTAR-336: ElectionState (DRAFT→TALLIED) y RootLocked. VOTAR-321: setElectionWindow(start,end) / getElectionEndTime para cierre autónomo por block.timestamp. setElectionState(CLOSED) en cierre manual"
+        description "Singleton compartido: Merkle Roots por electionId (MERKLE_UPDATER_ROLE, publishRoot + RootPublished), ElectionState (DRAFT→TALLIED, RootLocked) y ElectionWindow (setElectionWindow/getElectionEndTime/lockConfig para cierre autónomo por block.timestamp)"
       }
 
       // ── Base RBAC (US-349 — implementado) ───────────────────────────
       votarAccessControl = component "VotarAccessControl.sol" {
         #web3 #security
         technology "Solidity ^0.8.24 / OpenZeppelin AccessControl + Pausable"
-        description "Base abstracta RBAC del ecosistema (US-349). Roles: DEFAULT_ADMIN_ROLE (Multisig/Governor al deploy), PAUSER_ROLE, MERKLE_UPDATER_ROLE, BALLOT_ROLE. Constructor asigna admin; grant/revoke emite RoleGranted/RoleRevoked. Desplegado en Sepolia vía AccessControlHarness para UAT. Contratos electorales futuros heredan esta base"
-      }
-
-      accessControlHarness = component "AccessControlHarness.sol" {
-        #web3 #security
-        technology "Solidity / mock de integración"
-        description "Contrato concreto de prueba US-349: hereda VotarAccessControl y expone updateMerkleRoot (MERKLE_UPDATER_ROLE) y recordBallotOp (BALLOT_ROLE + whenNotPaused). Sepolia: 0x55d1d115309872C16B9646362C82fFa246F3F652"
+        description "Base abstracta RBAC del ecosistema (US-349). Roles: DEFAULT_ADMIN_ROLE, PAUSER_ROLE, MERKLE_UPDATER_ROLE, BALLOT_ROLE, ELECTION_ADMIN_ROLE y VALIDATOR_ROLE. Expone pause(), pause(reason) y unpause(). Heredada por ElectionFactory, MerkleRootStore, BallotContract y VoteRegistry"
       }
 
       // ── Librería OZ: MerkleProof ─────────────────────────────────────
@@ -529,7 +504,7 @@ model {
   // Flujo interno BUD
   votar.bud.auth -> votar.bud.proofRequester "Provee identidad validada para solicitar Merkle Proof"
   votar.bud.ballot -> votar.bud.selection "Entrega selección revisada para confirmar BUD"
-  votar.bud.selection -> votar.bud.cryptoEngine "Calcula payload_hash y comprobante_hash sin persistir selección en claro"
+  votar.bud.selection -> votar.bud.cryptoEngine "Calcula selectionHash y candidateIds[] sin persistir selección en claro"
   votar.bud.ballot -> votar.bud.cryptoEngine "Envía selección para firmar y procesar"
   votar.bud.cryptoEngine -> votar.bud.blockchainClient "Entrega voto firmado, nulificador y parámetros"
   votar.bud.proofRequester -> votar.bud.blockchainClient "Entrega Merkle Proof para la transacción"
@@ -543,25 +518,25 @@ model {
   votar.panel.configDatosCandidatoPanel -> votar.api.apiRouter "Guarda definición de campos dinámicos" { technology "JSON/HTTPS" }
   votar.panel.revoteConfigurator -> votar.api.apiRouter "Envía RevoteConfig para validación y persistencia" { technology "JSON/HTTPS" }
   votar.bud.selection -> votar.api.apiRouter "Consulta BUD (GET /elecciones/:idEleccion/boleta-digital, GET .../merkle-proof). Sufragio on-chain sin JWT (VOTAR-379)" { technology "JSON/HTTPS" }
-  votar.bud.ballot -> votar.api.apiRouter "Consulta intentos restantes y próximo retry permitido" { technology "JSON/HTTPS" }
-  votar.dashboard.statsViewer -> votar.api.apiRouter "Consulta reportes institucionales y metadatos off-chain" { technology "JSON/HTTPS" }
+  votar.bud.ballot -> votar.api.apiRouter "Consulta intentos restantes y próximo retry (GET /elecciones/:idEleccion/estado-revoto)" { technology "JSON/HTTPS" }
+  votar.dashboard.statsViewer -> votar.api.apiRouter "Consulta reportes públicos (resultados, participación, re-voto, contrato-estado, padrón, oferta)" { technology "JSON/HTTPS" }
 
   // Flujo interno API Backend
-  votar.api.apiRouter -> votar.api.jwtValidator "Valida JWT en cada request"
-  votar.api.jwtValidator -> sso "US-313: valida credenciales vía API Autogestión UTN; emite JWT de sesión con rol" { technology "HTTPS" }
+  votar.api.apiRouter -> votar.api.jwtValidator "Valida JWT RS256/JWKS, sid en refresh_session y bloqueo"
+  votar.api.jwtValidator -> sso "US-313: valida credenciales vía API Autogestión UTN; emite JWT RS256 con rol y sid" { technology "HTTPS" }
   votar.bud.auth -> votar.api.googleOidcService "GET /auth/votante/google y callback" { technology "HTTPS + redirects" }
   votar.api.googleOidcService -> googleIdentity "Authorization, token exchange y JWKS" { technology "OAuth 2.0 / OIDC / HTTPS" }
   votar.api.googleOidcService -> votar.api.dataAccess "Valida email Google contra el padrón y emite sesión" { technology "TypeORM" }
-  votar.api.apiRouter -> votar.api.eleccionModule "Enruta creación de comicio y oferta electoral (US-316 / US-318)"
+  votar.api.apiRouter -> votar.api.eleccionModule "Enruta creación de comicio, soft delete y oferta electoral (US-316/318/486)"
   votar.api.eleccionModule -> votar.api.dataAccess "Transacción crearCompleta: elección, boleta, roles, config"
   votar.api.eleccionModule -> votar.api.rulesEngine "Valida reglas antes de oficializar"
   votar.api.apiRouter -> votar.api.votoModule "Enruta BUD (boleta + merkle-proof; VOTAR-379 sin confirmación off-chain)"
   votar.api.votoModule -> votar.api.dataAccess "Lee boleta oficializada; si CERRADA/ESCRUTADA responde HTTP 410 Gone (VOTAR-321); no persiste vínculo identidad↔voto"
   votar.api.apiRouter -> votar.api.revotePolicyService "Persiste/consulta política de voto múltiple"
   votar.api.revotePolicyService -> votar.api.rulesEngine "Valida coherencia de RevoteConfig"
-  votar.api.revotePolicyService -> votar.api.dataAccess "Persiste config en electionSchema"
+  votar.api.revotePolicyService -> votar.api.dataAccess "Persiste config y registro_intento_sufragio"
   votar.api.revotePolicyService -> votar.api.lifecycleManager "Inyecta RevoteConfig en createElection() de la factory"
-  votar.api.revotePolicyService -> rpc "Consulta getVoterState(nullifier) para feedback al BUD" { technology "JSON-RPC/HTTPS" }
+  votar.bud.blockchainClient -> rpc "Consulta getVoterState/hasVoted (viem) para cooldown y recuperación fail-closed" { technology "JSON-RPC/HTTPS" }
   votar.api.rpcFailover -> votar.api.rpcResponseCache "Resuelve lecturas cacheables y coalesce inflight"
   votar.api.apiRouter -> votar.api.lifecycleManager "Solicita apertura/cierre del comicio"
   votar.api.apiRouter -> votar.api.voterCsvProcessor "Procesa padrón cargado por la autoridad"
@@ -613,9 +588,9 @@ model {
   votar.bud.cryptoEngine -> votar.bud.cooldownClock "Ancla unlockAt tras cast on-chain (VOTAR-449/452)"
   votar.bud.cooldownClock -> votar.bud.blockchainClient "Bloquea reintento mientras remaining > 0"
   votar.bud.pendingCastRecovery -> votar.bud.blockchainClient "Reanuda receipt wait post-F5 (VOTAR-445)"
-  votar.panel.documentosComicio -> votar.api.apiRouter "GET acta-apertura / acta-cierre (VOTAR-374/375)" { technology "JSON/HTTPS" }
-  votar.panel.pausaComicioPanel -> votar.api.apiRouter "POST pausar / reanudar (VOTAR-347)" { technology "JSON/HTTPS" }
-  votar.panel.adminAuth -> votar.api.apiRouter "POST /archivar (VOTAR-322)" { technology "JSON/HTTPS" }
+  votar.panel.documentosComicio -> votar.api.apiRouter "GET acta-apertura / acta-cierre + POST acta-cierre/hash (VOTAR-374/375)" { technology "JSON/HTTPS" }
+  votar.panel.pausaComicioPanel -> votar.api.apiRouter "POST pausar / reanudar { razon } y GET pausar/estado (VOTAR-347)" { technology "JSON/HTTPS" }
+  votar.panel.adminAuth -> votar.api.apiRouter "POST /elecciones/:id/archivar (VOTAR-322)" { technology "JSON/HTTPS" }
   votar.dashboard.participacionExporter -> votar.dashboard.statsViewer "Captura canvas Recharts → PNG local (VOTAR-376)"
   votar.api.rpcFailover -> rpc "Proveedor RPC primario" { technology "JSON-RPC/HTTPS" }
   votar.api.rpcFailover -> rpcBackup "Failover automático (VOTAR-386)" { technology "JSON-RPC/HTTPS" }
@@ -637,26 +612,25 @@ model {
   votar.api.backupService -> votar.db "pg_dump (formato custom) sin interrumpir el comicio" { technology "libpq / TCP + TLS (VOTAR-498)" }
   votar.api.backupService -> backupOffsite "Copia *.dump.enc + *.sha256 (BACKUP_REMOTE_DIR)" { technology "filesystem / mount" }
   votar.api.revotePolicyService -> votar.api.dataAccess "UPSERT registro_intento_sufragio (VOTAR-451/452)"
-  votar.bud.blockchainClient -> votar.api.apiRouter "POST /votos/registrar-consumo { votosObjetivo }" { technology "JSON/HTTPS" }
-  votar.bud.blockchainClient -> votar.api.apiRouter "POST /votos/transaccion-publica { txHash } fire-and-forget (VOTAR-373)" { technology "HTTPS / JSON" }
-  votar.dashboard.transaccionesViewer -> votar.api.apiRouter "GET /transacciones-publica (polling 30s, sin RPC directo)" { technology "HTTPS / JSON" }
-  votar.dashboard.localVerifier -> rpc "Verificación puntual por txHash (VOTAR-360)" { technology "JSON-RPC/HTTPS" }
+  votar.bud.blockchainClient -> votar.api.apiRouter "POST /elecciones/:id/estado-revoto/consumo { votosObjetivo }" { technology "JSON/HTTPS" }
+  votar.bud.blockchainClient -> votar.api.apiRouter "POST /elecciones/:id/votos/transaccion-publica y .../votos/emitido-anonimo (credentials: omit)" { technology "HTTPS / JSON" }
+  votar.dashboard.transaccionesViewer -> votar.api.apiRouter "GET /elecciones/:id/transacciones-publica (polling 30s, sin RPC directo)" { technology "HTTPS / JSON" }
+  votar.dashboard.localVerifier -> rpc "Verificación puntual /verificar/:txHash vía viem (ElectionFactory + getTransactionReceipt)" { technology "JSON-RPC/HTTPS" }
 
   // RPC -> Smart Contracts
-  rpc -> votar.contracts.electionFactory "Proxy para createElection() (DEFAULT_ADMIN_ROLE)"
+  rpc -> votar.contracts.electionFactory "Proxy para createElection() (DEFAULT_ADMIN_ROLE) y getElection()"
   rpc -> votar.contracts.ballotContract "Proxy para castSignedVote() y lecturas de estado"
   rpc -> votar.contracts.merkleRootStore "Proxy para publishRoot() (MERKLE_UPDATER_ROLE)"
-  rpc -> votar.contracts.tallyContract "Lecturas view del escrutinio para Dashboard"
   rpc -> votar.contracts.auditViewContract "Lecturas view sin gas (VOTAR-350/329): estado, participación, tallies, recibos, revote stats"
 
   // Flujo interno On-Chain
-  votar.contracts.electionFactory -> votar.contracts.ballotContract "Despliega BallotContract por comicio"
-  votar.contracts.electionFactory -> votar.contracts.voteRegistry "Despliega VoteRegistry asociado"
-  votar.contracts.electionFactory -> votar.contracts.tallyContract "Despliega TallyContract asociado"
-  votar.contracts.electionFactory -> votar.contracts.auditViewContract "Despliega AuditView asociado"
-  votar.contracts.electionFactory -> votar.contracts.votarAccessControl "Hereda RBAC; asigna DEFAULT_ADMIN_ROLE al Multisig en deploy"
-  votar.contracts.ballotContract -> votar.contracts.votarAccessControl "Hereda VotarAccessControl (futuro)"
-  votar.contracts.accessControlHarness -> votar.contracts.votarAccessControl "Hereda base RBAC (UAT Sepolia US-349)"
+  votar.contracts.electionFactory -> votar.contracts.ballotContract "Despliega BallotContract por comicio (CREATE)"
+  votar.contracts.electionFactory -> votar.contracts.voteRegistry "Despliega VoteRegistry asociado (CREATE)"
+  votar.contracts.electionFactory -> votar.contracts.auditViewContract "Despliega AuditViewContract asociado (CREATE)"
+  votar.contracts.electionFactory -> votar.contracts.votarAccessControl "Hereda RBAC; asigna DEFAULT_ADMIN_ROLE al admin en deploy"
+  votar.contracts.ballotContract -> votar.contracts.votarAccessControl "Hereda VotarAccessControl"
+  votar.contracts.voteRegistry -> votar.contracts.votarAccessControl "Hereda VotarAccessControl"
+  votar.contracts.merkleRootStore -> votar.contracts.votarAccessControl "Hereda VotarAccessControl"
   votar.contracts.votarAccessControl -> votar.contracts.ozAccessControl "Extiende AccessControl OZ v5"
   votar.contracts.votarAccessControl -> votar.contracts.ozPausable "Extiende Pausable; pause/unpause con PAUSER_ROLE"
   votar.contracts.electionFactory -> votar.contracts.ozAccessControl "Configura roles iniciales en deployment"
@@ -668,13 +642,11 @@ model {
   votar.api.entidadFirmas -> votar.contracts.ballotContract "verifyingContract del dominio EIP-712 `Validation` (por comicio)"
   votar.contracts.electionFactory -> votar.contracts.ballotContract "grant VALIDATOR_ROLE a la Entidad de Firmas en createElection (VOTAR-377)"
   votar.contracts.ballotContract -> votar.contracts.voteRegistry "recordVote(electionId, voterHash, candidateIds[]) — VOTAR-346/474; LAST_WINS multi-categoría"
-  votar.contracts.ballotContract -> votar.contracts.tallyContract "Futuro: delta de escrutinio dedicado (hoy tallies viven en VoteRegistry)"
   votar.contracts.ballotContract -> votar.contracts.ozPausable "whenNotPaused modifier en castSignedVote()"
   votar.contracts.ballotContract -> votar.contracts.ozAccessControl "onlyRole(PAUSER_ROLE) en pause()/unpause()"
   votar.contracts.ballotContract -> ethereum "Emite SignedVoteCast; VoteRegistry emite VoteCast + VoteUpdated (VOTAR-474)"
 
   votar.contracts.voteRegistry -> votar.contracts.ozAccessControl "onlyRole(BALLOT_ROLE): solo BallotContract escribe"
-  votar.contracts.tallyContract -> votar.contracts.ozAccessControl "onlyRole(BALLOT_ROLE) para mutar contadores"
   votar.contracts.merkleRootStore -> votar.contracts.ozAccessControl "onlyRole(MERKLE_UPDATER_ROLE)"
   votar.contracts.auditViewContract -> votar.contracts.voteRegistry "getParticipationStats / getVotesByCandidate / verifyReceipt / getRevoteStats (VOTAR-350/329)"
   votar.contracts.auditViewContract -> votar.contracts.merkleRootStore "getElectionState (view)"
@@ -770,38 +742,39 @@ views {
   // Vista dinámica del flujo de sufragio
   dynamic view sufragio_flow {
     title "Flujo de Emisión de Sufragio con Desvinculación de Identidad (Componentes)"
-    description "VOTAR-497: el cliente firma el sufragio pero no paga gas. Autoriza un token con la sesión y el relayer hace el broadcast. Incluye paso 0: publicación de Merkle Root on-chain por la autoridad antes de apertura del comicio."
+    description "VOTAR-377/497: el cliente firma el sufragio (EIP-712 domain v2), obtiene certificación ciega en dos fases (Entidad de Firmas) y autoriza un token de relayer; el broadcast corre por POST anónimo. Incluye paso 0: publicación de Merkle Root on-chain."
 
     // Fase previa: publicación de padrón on-chain
     autoridad -> votar.panel.rootPublisher "0a. Solicita publicación de Merkle Root calculada"
-    votar.panel.rootPublisher -> votar.api.merklePublisherService "0b. POST /padron/merkle/publicar"
+    votar.panel.rootPublisher -> votar.api.merklePublisherService "0b. POST /elecciones/:id/padron/merkle/publicar"
     votar.api.merklePublisherService -> rpc "0c. publishRoot con MERKLE_UPDATER_ROLE"
     rpc -> votar.contracts.merkleRootStore "0d. Almacena root: electionId => bytes32 + RootPublished"
 
     // Fase de votación
-    votante -> votar.bud.auth "1. Inicia sesión contra SSO"
-    votar.bud.auth -> votar.api.apiRouter "2. POST /auth/votante/login — Set-Cookie HttpOnly + SameSite=Strict (VOTAR-487)"
+    votante -> votar.bud.auth "1. Inicia sesión contra SSO o Google OIDC"
+    votar.bud.auth -> votar.api.apiRouter "2. POST /auth/votante/login — Set-Cookie votar_voter_access_token (HttpOnly + SameSite=Strict)"
     votar.api.jwtValidator -> sso "3. Valida credenciales de identidad"
     sso -> votar.api.jwtValidator "4. Retorna claims de identidad legal"
-    votar.api.identityDecoupler -> votar.api.merkleBuilder "5. Genera credencial anónima y calcula Merkle Proof off-chain"
-    votar.api.apiRouter -> votar.bud.proofRequester "6. Entrega Merkle Proof del votante"
-    votar.bud.cryptoEngine -> votar.bud.blockchainClient "7. Firma sufragio EIP-712 y calcula nulificador localmente (sin clave de gas)"
-    votar.bud.blockchainClient -> votar.api.relayerService "8. POST /relayer/autorizacion (JWT; no envía el voto)"
-    votar.api.relayerService -> votar.api.dataAccess "8b. Persiste sha256 del token (relayer_capacidad)"
-    votar.bud.blockchainClient -> votar.api.relayerService "9. POST /relayer/cast (credentials omit; token + voto firmado)"
+    votar.api.identityDecoupler -> votar.api.merkleBuilder "5. Valida padrón y calcula Merkle Proof off-chain"
+    votar.api.apiRouter -> votar.bud.proofRequester "6. Entrega Merkle Proof del votante (GET /merkle-proof)"
+    votar.bud.cryptoEngine -> votar.api.entidadFirmas "6b. FASE 1 (JWT): POST /elecciones/:id/validacion/credencial { commit }"
+    votar.bud.cryptoEngine -> votar.bud.blockchainClient "7. Firma sufragio EIP-712 (domain v2, candidateIds[]) y calcula nulificador localmente"
+    votar.bud.cryptoEngine -> votar.api.entidadFirmas "7b. FASE 2 (credentials: omit): POST /validacion/elecciones/:id/firma { secreto, payload } → firmaValidacion"
+    votar.bud.blockchainClient -> votar.api.relayerService "8. POST /elecciones/:id/relayer/autorizacion (JWT; sin cuerpo de voto)"
+    votar.api.relayerService -> votar.api.dataAccess "8b. Persiste sha256(token) + clave_intento en relayer_capacidad"
+    votar.bud.blockchainClient -> votar.api.relayerService "9. POST /elecciones/:id/relayer/cast (credentials: omit; relayToken + voto firmado + validatorSignature)"
     votar.api.relayerService -> votar.api.vaultService "9b. RELAYER_PRIVATE_KEY desde el vault"
     votar.api.relayerService -> rpc "10. castSignedVote; el relayer paga gas"
     rpc -> votar.contracts.ballotContract "11. Transmite transacción castSignedVote() a la EVM"
     votar.contracts.ballotContract -> votar.contracts.merkleRootStore "12. Consulta Merkle Root activa del comicio"
     votar.contracts.ballotContract -> votar.contracts.ozMerkleProof "13. MerkleProof.verify(proof, root, leaf): valida padrón; revierte InvalidMerkleProof si falla (US-339)"
-    votar.contracts.ballotContract -> votar.contracts.ozECDSA "14. ECDSA.recover: verifica firma EIP-712 del votante (VOTAR-357)"
-    votar.contracts.ballotContract -> votar.contracts.voteRegistry "15. Registra/sobrescribe voto por nullifier (último voto cuenta)"
-    votar.contracts.ballotContract -> votar.contracts.tallyContract "16. Actualiza contadores por delta"
-    votar.contracts.ballotContract -> ethereum "17. Emite SignedVoteCast(electionId, voterLeaf, nullifier, selectionHash, signer)"
-    rpc -> votar.api.relayerService "18. Retorna txHash del castSignedVote"
-    votar.api.relayerService -> votar.bud.blockchainClient "19. 200 { txHash }"
-    votar.bud.blockchainClient -> votar.api.apiRouter "20. POST /votos/transaccion-publica { txHash } fire-and-forget (VOTAR-373, sin cookies SSO)"
-    votar.api.apiRouter -> votar.api.transaccionBlockchainIndexer "21. Indexa receipt (1× getTransactionReceipt, append-only)"
+    votar.contracts.ballotContract -> votar.contracts.ozECDSA "14. ECDSA.recover: verifica firma EIP-712 del votante y firma institucional VALIDATOR_ROLE (VOTAR-357/377)"
+    votar.contracts.ballotContract -> votar.contracts.voteRegistry "15. recordVote(candidateIds[]): registra/sobrescribe tallies por nullifier (VOTAR-474)"
+    votar.contracts.ballotContract -> ethereum "16. Emite SignedVoteCast(electionId, nullifier, selectionHash, signer)"
+    rpc -> votar.api.relayerService "17. Retorna txHash del castSignedVote"
+    votar.api.relayerService -> votar.bud.blockchainClient "18. 200 { txHash }"
+    votar.bud.blockchainClient -> votar.api.apiRouter "19. POST /votos/transaccion-publica { txHash } y /votos/emitido-anonimo (credentials: omit)"
+    votar.api.apiRouter -> votar.api.transaccionBlockchainIndexer "20. Indexa receipt (1× getTransactionReceipt, append-only)"
   }
 
   dynamic view auditoria_publica_flow {
@@ -872,13 +845,14 @@ views {
 
   dynamic view revoto_stats_flow {
     title "Estadísticas de re-voto en Dashboard (VOTAR-329)"
-    description "Métricas agregadas de sobreescritura vía getRevoteStats; polling ~4s con comicio abierto."
+    description "Métricas agregadas vía AuditViewContract.getRevoteStats + serie temporal desde transaccion_blockchain (PostgreSQL); polling 4s."
 
     auditor -> votar.dashboard.statsViewer "1. Abre /dashboard/revoto (sin auth)"
     votar.dashboard.statsViewer -> votar.api.apiRouter "2. GET /elecciones/:id/revoto-stats-publica"
     votar.api.apiRouter -> rpc "3. eth_call getRevoteStats"
     rpc -> votar.contracts.auditViewContract "4. view sin gas"
     votar.contracts.auditViewContract -> votar.contracts.voteRegistry "5. (totalRevotes, uniqueVoters, overwriteRatio WAD)"
+    votar.api.apiRouter -> votar.api.dataAccess "5b. Consulta serie temporal en transaccion_blockchain (PostgreSQL)"
     votar.api.apiRouter -> votar.dashboard.statsViewer "6. serie temporal acumulativa + tarjetas"
     votar.dashboard.statsViewer -> auditor "7. gráfico Recharts; UAT-02 refleja re-votos en < 5s"
   }
@@ -888,16 +862,16 @@ views {
     description "Índice append-only en PostgreSQL; sin eth_getLogs en lectura del dashboard (fix Alchemy Free tier)."
 
     votante -> votar.bud.blockchainClient "A1. Confirma sufragio firmado"
-    votar.bud.blockchainClient -> votar.api.relayerService "A2. POST /relayer/cast (VOTAR-497) → txHash"
+    votar.bud.blockchainClient -> votar.api.relayerService "A2. POST /elecciones/:id/relayer/cast (VOTAR-497) → txHash"
     votar.api.relayerService -> rpc "A2b. castSignedVote → SignedVoteCast"
-    votar.bud.blockchainClient -> votar.api.apiRouter "A3. POST /votos/transaccion-publica { txHash } (credentials: omit)"
+    votar.bud.blockchainClient -> votar.api.apiRouter "A3. POST /elecciones/:id/votos/transaccion-publica { txHash } (credentials: omit)"
     votar.api.apiRouter -> votar.api.transaccionBlockchainIndexer "A4. registrarVotoPublico(id, txHash)"
     votar.api.transaccionBlockchainIndexer -> rpc "A5. eth_getTransactionReceipt (1 RPC, no scan)"
     votar.api.transaccionBlockchainIndexer -> votar.api.dataAccess "A6. INSERT idempotente (sin nullifier/voterHash)"
     votar.api.dataAccess -> votar.db.transaccionBlockchainSchema "A7. transaccion_blockchain append-only"
 
     auditor -> votar.dashboard.transaccionesViewer "B1. Abre /dashboard/transacciones"
-    votar.dashboard.transaccionesViewer -> votar.api.apiRouter "B2. GET /transacciones-publica"
+    votar.dashboard.transaccionesViewer -> votar.api.apiRouter "B2. GET /elecciones/:id/transacciones-publica"
     votar.api.apiRouter -> votar.api.transaccionBlockchainIndexer "B3. listarPorEleccion(id)"
     votar.api.transaccionBlockchainIndexer -> votar.api.dataAccess "B4. SELECT ORDER BY numero_bloque"
     votar.api.dataAccess -> votar.dashboard.transaccionesViewer "B5. filas + explorerUrl"
@@ -939,27 +913,27 @@ views {
 
   dynamic view pausa_emergencia_flow {
     title "Pausa de emergencia del comicio (VOTAR-347/348)"
-    description "whenNotPaused en escritura; views de auditoría disponibles durante pausa."
+    description "Quórum 2-of-N PAUSER (solicitud_pausa/confirmacion_pausa); whenNotPaused en escritura; views de auditoría disponibles."
 
-    autoridad -> votar.panel.pausaComicioPanel "1. Solicitar pausa + reason"
-    votar.panel.pausaComicioPanel -> votar.api.apiRouter "2. POST /pausar (n-of-m confirmación)"
-    votar.api.apiRouter -> votar.api.pausaComicioService "3. confirmarPausa"
-    votar.api.pausaComicioService -> votar.api.rpcFailover "4. pause(reason) Ballot + Registry"
+    autoridad -> votar.panel.pausaComicioPanel "1. Solicitar pausa + { razon }"
+    votar.panel.pausaComicioPanel -> votar.api.apiRouter "2. POST /elecciones/:id/pausar { razon } (2-of-N PAUSER)"
+    votar.api.apiRouter -> votar.api.pausaComicioService "3. solicitarPausa → registra solicitud_pausa / confirmacion_pausa"
+    votar.api.pausaComicioService -> votar.api.rpcFailover "4. Al alcanzar quórum: pause(razon) en Ballot + Registry"
     votar.api.rpcFailover -> votar.contracts.ballotContract "5. EnforcedPause en castSignedVote"
-    votar.api.pausaComicioService -> votar.api.dataAccess "6. pausada=true"
+    votar.api.pausaComicioService -> votar.api.dataAccess "6. pausada=true + WS eleccion:pausada"
     votante -> votar.bud.blockchainClient "7. Intenta emitir; el relayer recibe revert EnforcedPause"
     auditor -> rpc "8. getParticipationStats (lectura OK — UAT-04)"
     rpc -> votar.contracts.auditViewContract "9. view sin whenNotPaused"
   }
 
   dynamic view intervalo_sufragios_flow {
-    title "Cooldown y consumo idempotente (VOTAR-451/452)"
-    description "Ancla localStorage + registrarConsumo(votosObjetivo) evita doble conteo y reset de countdown."
+    title "Cooldown y consumo idempotente (VOTAR-451/452/496)"
+    description "Semilla AES-GCM en IndexedDB/localStorage + CooldownAnchor + estado-revoto/consumo idempotente."
 
-    votante -> votar.bud.cryptoEngine "1. getOrCreateElectionSeed(idEleccion, JWT sub)"
-    votante -> votar.bud.blockchainClient "2. POST /relayer/cast → SignedVoteCast (VOTAR-497)"
+    votante -> votar.bud.cryptoEngine "1. getOrCreateElectionSeed(idEleccion, JWT sub) cifrada AES-GCM (IndexedDB)"
+    votante -> votar.bud.blockchainClient "2. POST /elecciones/:id/relayer/cast → SignedVoteCast (VOTAR-497; relayer llama registrarConsumo)"
     votar.bud.blockchainClient -> votar.bud.cooldownClock "3. persist CooldownAnchor (localStorage)"
-    votar.bud.blockchainClient -> votar.api.apiRouter "4. POST registrar-consumo { votosObjetivo: N }"
+    votar.bud.blockchainClient -> votar.api.apiRouter "4. POST /elecciones/:id/estado-revoto/consumo { votosObjetivo: N }"
     votar.api.apiRouter -> votar.api.revotePolicyService "5. lock pessimista + idempotent sync"
     votar.api.revotePolicyService -> votar.api.dataAccess "6. UPSERT registro_intento_sufragio"
     votar.bud.cooldownClock -> votante "7. countdown desde unlockAt (no reinicia a minIntervalo)"
@@ -1015,16 +989,16 @@ views {
 
   dynamic view google_oidc_votante_flow {
     title "Inicio de sesión de votante con Google OIDC (VOTAR-523)"
-    description "Authorization Code con state+nonce; el callback se publica bajo el origen frontend y la cookie efímera de estado va cifrada y autenticada."
+    description "Authorization Code con state+nonce; requiere criterioHash=EMAIL. El callback se publica bajo el origen frontend y la cookie de estado va cifrada AES-256-GCM (SameSite=Lax)."
 
     votante -> votar.bud.auth "1. Elige Continuar con Google"
     votar.bud.auth -> vercelEdge "2. GET /auth/votante/google?idEleccion"
-    vercelEdge -> votar.api.googleOidcService "3. Proxy same-origin"
-    votar.api.googleOidcService -> googleIdentity "4. Redirect authorization con state+nonce; Set-Cookie state AES-256-GCM, 5 min"
+    vercelEdge -> votar.api.googleOidcService "3. Proxy same-origin (AuthLockdownGuard TODOS)"
+    votar.api.googleOidcService -> googleIdentity "4. Redirect authorization con state+nonce; Set-Cookie state AES-256-GCM (SameSite=Lax, Secure, 5 min)"
     googleIdentity -> vercelEdge "5. Callback con code+state"
     vercelEdge -> votar.api.googleOidcService "6. Rewrite callback al backend"
-    votar.api.googleOidcService -> googleIdentity "7. Intercambia code y obtiene JWKS"
-    votar.api.googleOidcService -> votar.api.dataAccess "8. Verifica email_verified y pertenencia al padrón"
+    votar.api.googleOidcService -> googleIdentity "7. Intercambia code y obtiene JWKS (cache 1h)"
+    votar.api.googleOidcService -> votar.api.dataAccess "8. Verifica email_verified, criterioHash=EMAIL y padrón"
     votar.api.googleOidcService -> votar.bud.auth "9. Set-Cookie voter access HttpOnly/Secure/SameSite=Strict; limpia state"
   }
 
@@ -1041,10 +1015,11 @@ views {
 
   dynamic view despliegue_vercel_vps_flow {
     title "Despliegue web Vercel y backend VPS (VOTAR-516/521)"
-    description "La SPA mantiene cookies same-site mediante rewrites; el backend puede ejecutarse serverless o en VPS on-demand con apagado automático."
+    description "La SPA mantiene cookies same-site mediante rewrites (/api y callback Google); Socket.IO usa VITE_WS_URL directo al backend y el VPS cuenta con apagado automático post-comicio."
 
     votante -> vercelEdge "1. HTTPS SPA"
     vercelEdge -> votar.api.apiRouter "2. /api/* y callback OAuth por proxy"
+    votar.dashboard.statsViewer -> votar.api.dashboardGateway "2b. Socket.IO directo vía VITE_WS_URL (evita proxy Vercel)"
     backendVps -> votar.api.apiRouter "3. nginx → systemd votar-back"
     votar.api.apiRouter -> votar.db "4. PostgreSQL vía TLS"
     backendVps -> autoridad "5. timer detecta inactividad post-comicio y apaga VPS"
@@ -1052,23 +1027,23 @@ views {
 
   dynamic view relayer_vault_flow {
     title "Relayer de gas y vault de secretos (VOTAR-497)"
-    description "El cliente no tiene clave de gas. Autorización autenticada sin cuerpo de voto + broadcast anónimo; el contrato no exige un rol de relayer, msg.sender solo paga gas."
+    description "El cliente no tiene clave de gas. Autorización autenticada (valida padrón/revoto, sin cuerpo de voto) + broadcast anónimo; el contrato no exige un rol de relayer."
 
     votar.api.vaultService -> secretsVault "0. hydrateSecretsFromVault, antes de NestFactory (producción rechaza SECRETS_VAULT_PROVIDER=env)"
     votante -> votar.bud.blockchainClient "1. Confirma sufragio ya firmado (billetera efímera)"
-    votar.bud.blockchainClient -> votar.api.relayerService "2. POST /relayer/autorizacion (JWT votante, sin cuerpo de voto)"
-    votar.api.relayerService -> votar.api.dataAccess "3. INSERT token_hash=sha256(token), expira_en (sin votante_hash, nullifier ni selección)"
+    votar.bud.blockchainClient -> votar.api.relayerService "2. POST /elecciones/:id/relayer/autorizacion (JWT votante, sin cuerpo de voto)"
+    votar.api.relayerService -> votar.api.dataAccess "3. Valida padrón/revoto; INSERT token_hash=sha256 + clave_intento (sin nullifier ni selección)"
     votar.api.relayerService -> votar.api.auditLogger "4. RELAYER_CAPACIDAD_EMITIDA (actor ofuscado)"
     votar.api.relayerService -> votar.bud.blockchainClient "5. 200 { relayToken, expiresAt }"
-    votar.bud.blockchainClient -> votar.api.relayerService "6. POST /relayer/cast { relayToken, voto firmado } (credentials: omit)"
+    votar.bud.blockchainClient -> votar.api.relayerService "6. POST /elecciones/:id/relayer/cast { relayToken, voto firmado } (credentials: omit)"
     votar.api.relayerService -> votar.api.dataAccess "7. UPDATE consumida_en WHERE token_hash AND id_eleccion AND consumida_en IS NULL AND expira_en > now()"
     votar.api.relayerService -> votar.api.merkleBuilder "8. obtenerProofVotante (proof de servidor, no la del cliente)"
     votar.api.relayerService -> votar.api.vaultService "9. getSecret(RELAYER_PRIVATE_KEY)"
-    votar.api.relayerService -> rpc "10. castSignedVote (margen de gas 1.1)"
+    votar.api.relayerService -> rpc "10. castSignedVote (staticCall + estimateGas margen 1.1 + NonceManager)"
     rpc -> votar.contracts.ballotContract "11. msg.sender = relayer (solo paga gas)"
     votar.contracts.ballotContract -> votar.api.relayerService "12. txHash"
-    votar.api.relayerService -> votar.api.auditLogger "13. RELAYER_CAST_ENVIADO (ANONIMO; sin nullifier/selección/txHash)"
+    votar.api.relayerService -> votar.api.auditLogger "13. registrarConsumo + invalida EscrutinioCacheService + RELAYER_CAST_ENVIADO (ANONIMO)"
     votar.api.relayerService -> votar.bud.blockchainClient "14. 200 { txHash }"
-    votar.bud.blockchainClient -> rpc "15. waitForTransactionReceipt (sin clave privada); si ya hay txHash, no rebroadcasta"
+    votar.bud.blockchainClient -> rpc "15. waitForTransactionReceipt (viem, sin clave privada); si ya hay txHash, no rebroadcasta"
   }
 }
