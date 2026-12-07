@@ -1,0 +1,638 @@
+model {
+  extend votar.api.vaultService {
+    hydrateSecretsTs = codeFile "hydrate-secrets.ts" {
+      technology "Node.js pre-bootstrap"
+      summary "Hidrata secretos del vault sobre process.env antes de NestFactory y rechaza env en producción"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/hydrate-secrets.ts "src/vault/hydrate-secrets.ts"
+      description '''
+        Se ejecuta en `main.ts` antes de crear el contenedor NestJS. En producción (`DEVELOPMENT=false`) exige `SECRETS_VAULT_PROVIDER=encrypted-file|kms` y rechaza claves clasificadas presentes en `.env`.
+
+        ```ts
+        export const hydrateSecretsFromVault = async (): Promise<void> => {
+          assertVaultConfiguredForRuntime();
+          const provider = resolveVaultProvider();
+          if (provider === 'env') return;
+          const secrets = await loadVaultSecrets();
+          if (isProductionRuntime()) {
+            const leaked = CLASSIFIED_SECRET_NAMES.filter(
+              (name) => Boolean(process.env[name]?.trim()) && !secrets[name],
+            );
+            if (leaked.length > 0) throw new Error('Claves clasificadas ausentes del vault');
+          }
+          // ... superpone secrets sobre process.env antes de ConfigService
+        };
+        ```
+      '''
+    }
+
+    vaultServiceTs = codeFile "vault.service.ts" {
+      technology "NestJS Injectable"
+      summary "Provee lectura tipada de secretos ya hidratados para relayer, validador y faucet"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/vault.service.ts "src/vault/vault.service.ts"
+      description '''
+        Expone `getSecret(name)` sobre `ConfigService` después de la hidratación previa al bootstrap.
+
+        ```ts
+        @Injectable()
+        export class VaultService {
+          constructor(private readonly configService: ConfigService) {}
+
+          getSecret(name: ClassifiedSecretName): string | undefined {
+            const value = this.configService.get<string>(name)?.trim();
+            return value || undefined;
+          }
+        }
+        ```
+      '''
+    }
+
+    vaultCryptoTs = codeFile "vault-crypto.ts" {
+      technology "AES-256-GCM / scrypt / KMS"
+      summary "Cifrado/descifrado de encrypted-file (scrypt + AES-256-GCM) y sobre KMS software/HTTP"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/vault-crypto.ts "src/vault/vault-crypto.ts"
+      description '''
+        Implementa `sealEncryptedFile`, `openEncryptedFile` y `openKmsEnvelope` para sellar y abrir claves operativas fuera de `.env`.
+
+        ```ts
+        export const sealEncryptedFile = (secrets: ClassifiedSecrets, masterKey: string): EncryptedFileVault => {
+          const salt = randomBytes(16);
+          const sealed = sealAesGcm(Buffer.from(JSON.stringify(secrets), 'utf8'), deriveKey(masterKey, salt));
+          return { version: 1, provider: 'encrypted-file', kdf: 'scrypt', cipher: 'aes-256-gcm', salt: salt.toString('base64'), ...sealed };
+        };
+        ```
+      '''
+    }
+
+    classifiedSecretsTs = codeFile "classified-secrets.ts" {
+      technology "TypeScript"
+      summary "Catálogo de las 6 claves clasificadas que no pueden residir en .env en producción (VOTAR-497)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/classified-secrets.ts "src/vault/classified-secrets.ts"
+      description '''
+        Enumera las llaves críticas protegidas por el vault.
+
+        ```ts
+        export const CLASSIFIED_SECRET_NAMES = [
+          'PRIVATE_KEY',
+          'RELAYER_PRIVATE_KEY',
+          'VALIDATOR_PRIVATE_KEY',
+          'FAUCET_MASTER_PRIVATE_KEY',
+          'JWT_PRIVATE_KEY',
+          'BACKUP_ENCRYPTION_KEY',
+        ] as const;
+        ```
+      '''
+    }
+
+    hydrateSecretsTs -> vaultCryptoTs "Desella encrypted-file o KMS envelope"
+    hydrateSecretsTs -> classifiedSecretsTs "Verifica que todas las claves clasificadas estén selladas"
+    vaultServiceTs -> classifiedSecretsTs "Tipa nombres permitidos en getSecret()"
+  }
+
+  extend votar.api.rpcFailover {
+    failoverJsonRpcProviderTs = codeFile "failover-json-rpc.provider.ts" {
+      technology "ethers v6 JsonRpcApiProvider"
+      summary "Provider ethers con caché selectiva y rotación automática entre endpoints RPC"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/failover-json-rpc.provider.ts "src/blockchain/rpc/failover-json-rpc.provider.ts"
+      description '''
+        Intercepta `_send`: resuelve lecturas unitarias mediante `RpcResponseCache` y delega cache misses a `sendJsonRpcWithFailover`.
+
+        ```ts
+        async _send(payload: JsonRpcPayload | JsonRpcPayload[]) {
+          if (this.#cache && !Array.isArray(payload)) {
+            const response = await this.#cache.resolve(payload, async () => {
+              const [first] = await this.#sendUncached(payload);
+              return first;
+            });
+            return [response as JsonRpcResult | JsonRpcError];
+          }
+          return this.#sendUncached(payload);
+        }
+        ```
+      '''
+    }
+
+    rpcFailoverSenderTs = codeFile "rpc-failover.sender.ts" {
+      technology "TypeScript / JSON-RPC"
+      summary "Rotación ante 429/-32005/timeout, validación de block skew y retry con backoff+jitter (VOTAR-515)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/rpc-failover.sender.ts "src/blockchain/rpc/rpc-failover.sender.ts"
+      description '''
+        Detecta rate-limiting JSON-RPC (`-32005` / `429`), verifica altura de bloque del proveedor secundario contra `RPC_MAX_BLOCK_SKEW` y reintenta tras agotar todos los nodos.
+
+        ```ts
+        const jsonRpcRateLimited = (json: unknown): boolean => {
+          const items = Array.isArray(json) ? json : [json];
+          return items.some((item) => {
+            const code = String((item as any)?.error?.code ?? '');
+            const msg = String((item as any)?.error?.message ?? '');
+            return code === '-32005' || code === '429' || /rate limit|too many requests|429/i.test(msg);
+          });
+        };
+        ```
+      '''
+    }
+
+    rpcProviderFactoryTs = codeFile "rpc-provider.factory.ts" {
+      technology "NestJS Factory"
+      summary "Construye y cachea FailoverJsonRpcProvider a partir de SEPOLIA_RPC_URL + fallback URLs"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/rpc-provider.factory.ts "src/blockchain/rpc/rpc-provider.factory.ts"
+      description '''
+        Exige HTTPS salvo loopback, inyecta headers de Cloudflare Access solo al primario y activa retry + `RpcResponseCache`.
+
+        ```ts
+        const provider = urls.length === 1
+          ? new JsonRpcProvider(this.createConnection(urls[0], accessHeaders))
+          : new FailoverJsonRpcProvider(urls, {
+              chainId, timeoutMs, maxBlockSkew,
+              retry: { maxRetries, baseDelayMs },
+              cache: cacheEnabled ? {} : false,
+              headersByUrl: accessHeaders ? { [urls[0]]: accessHeaders } : undefined,
+            });
+        ```
+      '''
+    }
+
+    rpcProviderFactoryTs -> failoverJsonRpcProviderTs "Instancia provider multi-nodo con headers aislados"
+    failoverJsonRpcProviderTs -> rpcFailoverSenderTs "Delega envío con rotación, skew check y backoff"
+  }
+
+  extend votar.api.rpcResponseCache {
+    rpcResponseCacheTs = codeFile "rpc-response-cache.ts" {
+      technology "In-Memory Map / JSON-RPC Cache"
+      summary "Cachea chainId, blockNumber y lecturas fijadas a bloque; coalesce inflight y respeta finalityDepth"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/rpc-response-cache.ts "src/blockchain/rpc/rpc-response-cache.ts"
+      description '''
+        Evita cachear escrituras o `eth_call latest`, asigna TTL corto cerca del head y promueve a inmutable solo cuando el bloque supera `finalityDepth` ante posibles reorgs.
+
+        ```ts
+        export const rpcCacheTtlMs = (payload: JsonRpcPayload, latestTtlMs: number): number | null => {
+          const params = Array.isArray(payload.params) ? payload.params : [];
+          switch (payload.method) {
+            case 'eth_chainId':
+            case 'net_version':
+              return IMMUTABLE;
+            case 'eth_blockNumber':
+              return latestTtlMs;
+            case 'eth_getTransactionReceipt':
+              return IMMUTABLE;
+            case 'eth_call':
+              return isHexBlock(params[1]) ? IMMUTABLE : null;
+            default:
+              return null;
+          }
+        };
+        ```
+      '''
+    }
+  }
+
+  extend votar.api.dashboardGateway {
+    eleccionGatewayTs = codeFile "eleccion.gateway.ts" {
+      technology "NestJS WebSocket / Socket.IO"
+      summary "Mantiene sala pública de avisos y sala de resultados protegida por visibilidad (VOTAR-518)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/gateways/eleccion.gateway.ts "src/eleccion/gateways/eleccion.gateway.ts"
+      description '''
+        En `dashboard:subscribe` une al cliente a `avisoRoomName` siempre y solo lo une a la sala de resultados si la autoridad habilitó esa sección.
+
+        ```ts
+        @SubscribeMessage('dashboard:subscribe')
+        async handleDashboardSubscribe(@ConnectedSocket() client: Socket, @MessageBody() body: { idEleccion?: number }) {
+          const idEleccion = Number(body?.idEleccion);
+          if (!Number.isFinite(idEleccion) || idEleccion <= 0) return;
+          void client.join(this.avisoRoomName(idEleccion));
+          const puedeSuscribirse = await this.puedeSuscribirseAResultados(idEleccion);
+          if (!puedeSuscribirse) return;
+          void client.join(this.roomName(idEleccion));
+        }
+        ```
+      '''
+    }
+
+    escrutinioPollerServiceTs = codeFile "escrutinio-poller.service.ts" {
+      technology "NestJS Interval Poller (4s)"
+      summary "Poller único por proceso que detecta cambios de tallies y emite eventos WS al dashboard"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/escrutinio/services/escrutinio-poller.service.ts "src/escrutinio/services/escrutinio-poller.service.ts"
+      description '''
+        Cada 4s consulta `refreshAndDetectChange` para comicios activos; si cambió el fingerprint, emite `dashboard:actualizado` y `resultados:actualizados`.
+
+        ```ts
+        const { changed, snapshot } = await this.escrutinioService.refreshAndDetectChange(idEleccion);
+        if (changed) {
+          this.eleccionGateway.emitDashboardActualizado(idEleccion);
+          this.eleccionGateway.emitResultadosActualizados({
+            idEleccion,
+            actualizadoEn: snapshot.actualizadoEn,
+            totalVotos: snapshot.participacion.totalVotos,
+          });
+        }
+        ```
+      '''
+    }
+
+    escrutinioPollerServiceTs -> eleccionGatewayTs "Emite dashboard:actualizado y resultados:actualizados"
+  }
+
+  extend votar.api.serverMetrics {
+    serverMetricsMiddlewareTs = codeFile "server-metrics.middleware.ts" {
+      technology "Express Middleware / hrtime.bigint"
+      summary "Mide requests, errores 5xx, latencia avg/max y memoria RSS/heap por ventana sin PII (VOTAR-512)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/common/middleware/server-metrics.middleware.ts "src/common/middleware/server-metrics.middleware.ts"
+      description '''
+        Registra eventos `finish` y `close` (requests abortados) con `process.hrtime.bigint()` y emite JSON agregado en cada intervalo.
+
+        ```ts
+        const middleware = (_req: Request, res: Response, next: NextFunction): void => {
+          const start = process.hrtime.bigint();
+          let recorded = false;
+          const record = (): void => {
+            if (recorded) return;
+            recorded = true;
+            const elapsed = process.hrtime.bigint() - start;
+            count += 1;
+            totalNs += elapsed;
+            if (elapsed > maxNs) maxNs = elapsed;
+            if (res.statusCode >= 500) errors += 1;
+          };
+          res.once('finish', record);
+          res.once('close', record);
+          next();
+        };
+        ```
+      '''
+    }
+  }
+
+  extend votar.api.faucetService {
+    faucetServiceTs = codeFile "faucet.service.ts" {
+      technology "ethers v6 Wallet / MailService"
+      summary "Recarga TEST_WALLET_ADDRESSES desde FAUCET_MASTER si balance < 0.1 ETH y alerta por mail (VOTAR-387)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/faucet/services/faucet.service.ts "src/faucet/services/faucet.service.ts"
+      description '''
+        Itera sobre las billeteras operativas configuradas, transfiere fondos cuando caen bajo `FAUCET_MIN_BALANCE_ETH` y consolida una única alerta por correo si el master se queda sin saldo.
+
+        ```ts
+        async checkAndTopUpWallets(): Promise<void> {
+          const provider = this.rpcProviderFactory.create();
+          const masterWallet = new Wallet(this.requireMasterPrivateKey(), provider);
+          const minBalance = parseEther(this.getMinBalanceEth());
+          const topUpTarget = parseEther(this.getTopUpTargetEth());
+          for (const address of this.getTestWalletAddresses()) {
+            const outcome = await this.topUpWalletIfNeeded(provider, masterWallet, address, minBalance, topUpTarget);
+            if (outcome.status === 'fondos_insuficientes') walletsSinFondos.push(outcome.result);
+          }
+          if (walletsSinFondos.length > 0) await this.notifyInsufficientFunds(walletsSinFondos);
+        }
+        ```
+      '''
+    }
+
+    faucetSchedulerTs = codeFile "faucet-recarga.scheduler.ts" {
+      technology "NestJS Scheduler (24h)"
+      summary "Ejecución diaria controlada por FAUCET_ENABLED para evitar colisiones de nonce multi-instancia"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/faucet/services/faucet-recarga.scheduler.ts "src/faucet/services/faucet-recarga.scheduler.ts"
+      description '''
+        Ejecuta chequeo al iniciar y cada 24 horas si `FAUCET_ENABLED=true`, evitando solapamientos con `isRunning`.
+
+        ```ts
+        onModuleInit() {
+          if (!this.configService.get<boolean>('FAUCET_ENABLED')) return;
+          void this.runCheck();
+          this.intervalId = setInterval(() => { void this.runCheck(); }, this.CHECK_INTERVAL_MS);
+        }
+        ```
+      '''
+    }
+
+    faucetSchedulerTs -> faucetServiceTs "Dispara checkAndTopUpWallets diariamente"
+  }
+
+  extend votar.api.backupService {
+    backupServiceTs = codeFile "backup.service.ts" {
+      technology "pg_dump / libpq TLS / AES-256-GCM"
+      summary "Ejecuta pg_dump con TLS, verifica integridad SHA-256, replica a offsite y poda retención (VOTAR-388)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/services/backup.service.ts "src/backups/services/backup.service.ts"
+      description '''
+        Inyecta las mismas variables `libpq` TLS (`buildLibpqSslEnv`) que usa TypeORM y valida `looksEncrypted` + `.sha256` tras cada volcado.
+
+        ```ts
+        async assertIntegrity(encryptedPath: string): Promise<string> {
+          const payload = await readFile(encryptedPath);
+          if (!looksEncrypted(payload)) throw new Error('Formato cifrado inválido');
+          const actual = sha256Hex(payload);
+          const expected = (await readFile(`${encryptedPath}${BACKUP_CHECKSUM_SUFFIX}`, 'utf8')).trim();
+          if (actual !== expected) throw new Error('Checksum inválido');
+          return actual;
+        }
+        ```
+      '''
+    }
+
+    backupCryptoTs = codeFile "backup.crypto.ts" {
+      technology "Node Crypto AES-256-GCM + scrypt"
+      summary "Cifra y descifra volcados con cabecera MAGIC(8) | IV(12) | AUTH_TAG(16) | CIPHERTEXT"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/backup.crypto.ts "src/backups/backup.crypto.ts"
+      description '''
+        Deriva clave de 256 bits vía `scryptSync` (o 64 hex) y autentica todo el payload con AES-256-GCM.
+
+        ```ts
+        export const encryptBackup = (plaintext: Buffer, key: Buffer): Buffer => {
+          const iv = randomBytes(IV_LENGTH);
+          const cipher = createCipheriv('aes-256-gcm', key, iv);
+          const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+          const authTag = cipher.getAuthTag();
+          return Buffer.concat([BACKUP_MAGIC, iv, authTag, ciphertext]);
+        };
+        ```
+      '''
+    }
+
+    backupRetentionTs = codeFile "backup.retention.ts" {
+      technology "TypeScript"
+      summary "Selecciona respaldos expirados (>= retentionDays) y calcula ventana de baja carga"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/backup.retention.ts "src/backups/backup.retention.ts"
+      description '''
+        Filtra archivos `*.dump.enc` vencidos según `mtimeMs` y calcula el próximo disparo a `BACKUP_HOUR`.
+
+        ```ts
+        export const selectExpiredBackups = (files: BackupFileMeta[], retentionDays = 30, nowMs = Date.now()): string[] => {
+          const cutoff = nowMs - retentionDays * 24 * 60 * 60 * 1000;
+          return files.filter((f) => f.name.endsWith(BACKUP_FILE_SUFFIX) && f.mtimeMs < cutoff).map((f) => f.name);
+        };
+        ```
+      '''
+    }
+
+    backupSchedulerTs = codeFile "backup.scheduler.ts" {
+      technology "NestJS Scheduler (24h)"
+      summary "Programa corrida diaria en BACKUP_HOUR cuando BACKUP_ENABLED=true"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/services/backup.scheduler.ts "src/backups/services/backup.scheduler.ts"
+      description '''
+        Espera hasta la hora de baja carga (`msUntilNextBackupHour`) y luego repite cada 24 horas.
+
+        ```ts
+        const delay = msUntilNextBackupHour(hour);
+        this.timeoutId = setTimeout(() => {
+          void this.runBackupTick();
+          this.intervalId = setInterval(() => { void this.runBackupTick(); }, this.DAY_MS);
+        }, delay);
+        ```
+      '''
+    }
+
+    backupSchedulerTs -> backupServiceTs "Dispara runBackup en hora de baja carga"
+    backupServiceTs -> backupCryptoTs "Cifra y verifica integridad del volcado"
+    backupServiceTs -> backupRetentionTs "Poda archivos expirados local y remotamente"
+  }
+
+  extend votar.api.electoralImageService {
+    electoralImageServiceTs = codeFile "electoral-image.service.ts" {
+      technology "NestJS / Sharp / Magic Bytes"
+      summary "Valida magic bytes PNG/JPEG anti-spoofing, optimiza a WebP y guarda bytea en Postgres (VOTAR-466)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/common/images/electoral-image.service.ts "src/common/images/electoral-image.service.ts"
+      description '''
+        Reemplaza `/uploads` en disco para sobrevivir recreación de contenedores: valida formato real, redimensiona con Sharp y prueba calidades WebP `[80, 70, 60, 50]` hasta ajustar el presupuesto de tamaño.
+
+        ```ts
+        export const optimizarImagenElectoral = async (buffer: Buffer, config: ImageKindConfig) => {
+          const base = sharp(buffer, { failOn: 'error' })
+            .rotate()
+            .resize(config.width, config.height, { fit: config.fit, position: 'center', background: { r: 255, g: 255, b: 255, alpha: 1 } })
+            .flatten({ background: '#ffffff' });
+          for (const quality of WEBP_QUALITY_STEPS) {
+            resultado = await base.clone().webp({ quality, effort: 5 }).toBuffer({ resolveWithObject: true });
+            if (resultado.info.size <= config.maxOutputBytes) break;
+          }
+          return resultado!;
+        };
+        ```
+      '''
+    }
+
+    electoralImageControllerTs = codeFile "electoral-image.controller.ts" {
+      technology "NestJS / StreamableFile / ETag"
+      summary "GET /imagenes/:idImagen público con ETag SHA-256 y Cache-Control immutable (1 año)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/common/images/electoral-image.controller.ts "src/common/images/electoral-image.controller.ts"
+      description '''
+        Sirve los bytes WebP desde PostgreSQL con soporte `304 Not Modified` vía `If-None-Match`.
+
+        ```ts
+        const etag = `"${imagen.checksumSha256}"`;
+        res.setHeader('ETag', etag);
+        res.setHeader('Cache-Control', `public, max-age=${UN_ANIO_EN_SEGUNDOS}, immutable`);
+        if (ifNoneMatch === etag) { res.status(HttpStatus.NOT_MODIFIED); return undefined; }
+        return new StreamableFile(imagen.contenido, { type: imagen.mimeType });
+        ```
+      '''
+    }
+
+    imagenElectoralEntityTs = codeFile "imagen-electoral.entity.ts" {
+      technology "TypeORM Entity (bytea)"
+      summary "Entidad imagen_electoral con contenido bytea (select: false) y checksum_sha256"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/common/images/entities/imagen-electoral.entity.ts "src/common/images/entities/imagen-electoral.entity.ts"
+      description '''
+        Aísla los bytes binarios del resto de entidades de dominio usando `select: false`.
+
+        ```ts
+        @Entity('imagen_electoral')
+        export class ImagenElectoral {
+          @PrimaryGeneratedColumn('uuid', { name: 'id_imagen' }) idImagen!: string;
+          @Column({ name: 'tipo', type: 'varchar', length: 32 }) tipo!: ElectoralImageKind;
+          @Column({ name: 'contenido', type: 'bytea', select: false }) contenido!: Buffer;
+          @Column({ name: 'checksum_sha256', type: 'char', length: 64 }) checksumSha256!: string;
+        }
+        ```
+      '''
+    }
+
+    electoralImageControllerTs -> electoralImageServiceTs "Obtiene bytes WebP y metadata ETag"
+    electoralImageServiceTs -> imagenElectoralEntityTs "Persiste y lee binarios en PostgreSQL"
+  }
+
+  extend votar.api.transaccionBlockchainIndexer {
+    transaccionBlockchainServiceTs = codeFile "transaccion-blockchain.service.ts" {
+      technology "NestJS / TypeORM"
+      summary "Indexa txs de forma idempotente (1x getTransactionReceipt) en tabla append-only (VOTAR-373)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/services/transaccion-blockchain.service.ts "src/blockchain/services/transaccion-blockchain.service.ts"
+      description '''
+        Evita `eth_getLogs`: verifica `SignedVoteCast` o eventos admin mediante `parseElectionTransactionAuditEntry` y guarda el registro público sin `nullifier` ni identidad.
+
+        ```ts
+        async registrarVotoPublico(idEleccion: number, txHash: string): Promise<void> {
+          const participation = await this.blockchainService.getVoteParticipationByTxHash(txHash);
+          if (participation.idEleccion !== idEleccion) {
+            throw new NotFoundException('La transacción no corresponde al comicio indicado.');
+          }
+          await this.registrarDesdeTxHash(idEleccion, txHash);
+        }
+        ```
+      '''
+    }
+
+    transaccionesPublicServiceTs = codeFile "transacciones-public.service.ts" {
+      technology "NestJS Service"
+      summary "Sirve el historial cronológico público leyendo desde PostgreSQL sin RPC en lectura"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/dashboard-publico/services/transacciones-public.service.ts "src/dashboard-publico/services/transacciones-public.service.ts"
+      description '''
+        Combina estado de congelamiento del comicio con la lista ordenada de `TransaccionBlockchainService`.
+
+        ```ts
+        const transacciones = await this.transaccionBlockchainService.listarPorEleccion(idEleccion);
+        return { idEleccion, snapshotCongelado, red: this.blockchainService.getNetworkDisplayName(), chainId: this.blockchainService.getChainId(), transacciones, fuenteDatos: FUENTE_DATOS };
+        ```
+      '''
+    }
+
+    transaccionesPublicServiceTs -> transaccionBlockchainServiceTs "Consulta índice append-only para /transacciones-publica"
+  }
+
+  extend votar.api.dataAccess {
+    databaseConfigTs = codeFile "database.config.ts" {
+      technology "TypeORM / PostgreSQL"
+      summary "Configura TypeORM con rol restringido votar_app, TLS fail-closed y AuditLogImmutabilitySubscriber"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/config/database.config.ts "src/config/database.config.ts"
+      description '''
+        Separa usuario runtime (`DB_APP_USERNAME`) del superusuario de migraciones, desactiva `synchronize` y aplica `resolveDatabaseSsl`.
+
+        ```ts
+        export const getDatabaseConfig = (configService: ConfigService): TypeOrmModuleOptions => ({
+          type: 'postgres',
+          username: configService.get<string>('DB_APP_USERNAME'),
+          password: configService.get<string>('DB_APP_PASSWORD'),
+          ssl: resolveDatabaseSsl((key) => configService.get<string>(key), isDatabaseProductionEnv((key) => configService.get(key))),
+          autoLoadEntities: true,
+          synchronize: false,
+          subscribers: [AuditLogImmutabilitySubscriber],
+        });
+        ```
+      '''
+    }
+
+    databaseSslConfigTs = codeFile "database-ssl.config.ts" {
+      technology "Node TLS (verify-ca / verify-full)"
+      summary "Política TLS compartida (TypeORM, migraciones y pg_dump) fail-closed en producción (VOTAR-498)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/config/database-ssl.config.ts "src/config/database-ssl.config.ts"
+      description '''
+        Rechaza `DB_SSL_MODE=disable|require` en producción (`DEVELOPMENT=false`) y exige certificado CA (`verify-ca`/`verify-full`).
+
+        ```ts
+        export const resolveDatabaseSsl = (get: EnvGetter, isProduction: boolean): false | TlsConnectionOptions => {
+          const mode = parseMode(get('DB_SSL_MODE'));
+          if (isProduction && (mode === 'disable' || mode === 'require')) {
+            throw new Error(`VOTAR-498: DB_SSL_MODE=${mode} no está permitido en producción.`);
+          }
+          if (mode === 'disable') return false;
+          // ... carga CA/cert/key y valida identidad del servidor
+        };
+        ```
+      '''
+    }
+
+    encryptedColumnTransformerTs = codeFile "encrypted-column.transformer.ts" {
+      technology "TypeORM ValueTransformer / AES-256-GCM"
+      summary "Cifra al escribir y descifra al leer columnas sensibles en reposo (totp_secret, refresh email/nombre)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/common/crypto/encrypted-column.transformer.ts "src/common/crypto/encrypted-column.transformer.ts"
+      description '''
+        Aplica cifrado transparente `enc:v1:` cuando `DB_ENCRYPTION_KEY` está configurada, tolerando lectura de valores legacy en transición.
+
+        ```ts
+        export const encryptedColumn = (): ValueTransformer => ({
+          to(value) {
+            if (value == null) return value;
+            const key = resolveFieldKey();
+            return key ? encryptField(value, key) : value;
+          },
+          from(value) {
+            if (value == null || !isEncrypted(value)) return value;
+            const key = resolveFieldKey();
+            return key ? decryptField(value, key) : value;
+          },
+        });
+        ```
+      '''
+    }
+
+    dataSourceTs = codeFile "data-source.ts" {
+      technology "TypeORM CLI DataSource"
+      summary "DataSource de migraciones con idéntica política TLS y synchronize: false"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/database/data-source.ts "src/database/data-source.ts"
+      description '''
+        Usa `resolveDatabaseSsl` directamente sobre `process.env` para ejecutar migraciones TypeORM sobre canales cifrados.
+
+        ```ts
+        export const dataSourceOptions: DataSourceOptions = {
+          type: 'postgres',
+          ssl: resolveDatabaseSsl((key) => process.env[key], isProduction) as unknown as boolean | TlsOptions,
+          entities: ['src/**/*.entity.ts'],
+          migrations: ['src/database/migrations/*.ts'],
+          synchronize: false,
+        };
+        ```
+      '''
+    }
+
+    databaseConfigTs -> databaseSslConfigTs "Resuelve TLS estricto para conexiones runtime"
+    dataSourceTs -> databaseSslConfigTs "Comparte política TLS para migraciones"
+    databaseConfigTs -> encryptedColumnTransformerTs "Aplica cifrado en reposo sobre entidades cargadas"
+  }
+}
+
+views 'Nivel 4 — Código / API Backend' {
+  view api_vaultService_code of votar.api.vaultService {
+    title "Vault de secretos (VOTAR-497)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_rpcFailover_code of votar.api.rpcFailover {
+    title "Cliente RPC con Failover (VOTAR-386)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_rpcResponseCache_code of votar.api.rpcResponseCache {
+    title "Caché de Respuestas RPC (VOTAR-515)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_dashboardGateway_code of votar.api.dashboardGateway {
+    title "Gateway Dashboard en Tiempo Real (VOTAR-518)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_serverMetrics_code of votar.api.serverMetrics {
+    title "Métricas del Servidor (VOTAR-512)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_faucetService_code of votar.api.faucetService {
+    title "Faucet Sepolia (VOTAR-387)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_backupService_code of votar.api.backupService {
+    title "Respaldos PostgreSQL cifrados (VOTAR-388)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_electoralImageService_code of votar.api.electoralImageService {
+    title "Almacenamiento de Imágenes Electorales (VOTAR-466)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_transaccionBlockchainIndexer_code of votar.api.transaccionBlockchainIndexer {
+    title "Indexador de Transacciones (VOTAR-373)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_dataAccess_code of votar.api.dataAccess {
+    title "Acceso a Datos (DAO)"
+    include *
+    autoLayout TopBottom
+  }
+}

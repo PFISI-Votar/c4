@@ -1,0 +1,568 @@
+model {
+  extend votar.contracts.electionFactory {
+    electionFactorySol = codeFile "ElectionFactory.sol" {
+      technology "Solidity ^0.8.24"
+      summary "Fábrica por comicio: despliega VoteRegistry, BallotContract y AuditView y transfiere roles CEI"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/factory/ElectionFactory.sol "contracts/factory/ElectionFactory.sol"
+      description '''
+        Despliega una terna aislada (`VoteRegistry`, `BallotContract`, `AuditViewContract`) por cada `electionId` siguiendo Checks-Effects-Interactions, asigna `BALLOT_ROLE`, `ELECTION_ADMIN_ROLE`, `PAUSER_ROLE` y `VALIDATOR_ROLE`, y renuncia a `DEFAULT_ADMIN_ROLE` en favor del Multisig. Además permite sellar la auditoría de `RevoteConfig` mediante `lockConfig`.
+
+        ```solidity
+        function createElection(uint256 electionId, RevoteConfig calldata revoteConfig)
+            external onlyRole(DEFAULT_ADMIN_ROLE) whenNotPaused
+            returns (address ballot, address voteRegistry, address auditView)
+        {
+            if (_deployments[electionId].exists) revert ElectionAlreadyExists(electionId);
+
+            VoteRegistry registry = new VoteRegistry(address(this), revoteConfig.enabled);
+            BallotContract ballotContract = new BallotContract(
+                address(this), address(merkleRootStore), address(registry),
+                revoteConfig.maxVotesPerVoter, revoteConfig.minIntervalSeconds, revoteConfig.policy
+            );
+            AuditViewContract audit =
+                new AuditViewContract(address(merkleRootStore), address(registry));
+
+            ballot = address(ballotContract);
+            voteRegistry = address(registry);
+            auditView = address(audit);
+
+            _deployments[electionId] = ElectionDeployment({
+                ballot: ballot, voteRegistry: voteRegistry, auditView: auditView,
+                revoteConfig: revoteConfig, exists: true
+            });
+            _electionIds.push(electionId);
+            emit ElectionCreated(electionId, ballot, voteRegistry, auditView, revoteConfig);
+
+            registry.grantRole(registry.BALLOT_ROLE(), address(ballotContract));
+            registry.grantRole(registry.ELECTION_ADMIN_ROLE(), admin);
+            registry.grantRole(registry.PAUSER_ROLE(), pauserOperator);
+            registry.grantRole(DEFAULT_ADMIN_ROLE, admin);
+            registry.renounceRole(DEFAULT_ADMIN_ROLE, address(this));
+
+            ballotContract.grantRole(ballotContract.PAUSER_ROLE(), pauserOperator);
+            ballotContract.grantRole(ballotContract.VALIDATOR_ROLE(), validatorSigner);
+            ballotContract.grantRole(DEFAULT_ADMIN_ROLE, admin);
+            ballotContract.renounceRole(DEFAULT_ADMIN_ROLE, address(this));
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.ballotContract {
+    ballotContractSol = codeFile "BallotContract.sol" {
+      technology "Solidity ^0.8.24 (EIP-712 v2)"
+      summary "Verifica firma institucional VALIDATOR_ROLE, MerkleProof, política de revoto, cooldown y firma EIP-712"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/ballot/BallotContract.sol "contracts/ballot/BallotContract.sol"
+      description '''
+        Punto de entrada único del voto (`castSignedVote`). Evalúa ventana y estado (`OPEN` y `block.timestamp < endTime`), firma institucional (`VALIDATOR_ROLE`), prueba de Merkle contra `MerkleRootStore`, bloqueo anti-doble-voto por hoja (VOTAR-451), cooldown/límite por nullifier, firma efímera EIP-712 del votante, y delega el registro anónimo en `VoteRegistry` emitiendo `SignedVoteCast` sin `voterLeaf`.
+
+        ```solidity
+        function castSignedVote(
+            SignedVoteInput calldata vote,
+            bytes32[] calldata merkleProof,
+            bytes calldata signature,
+            bytes calldata validatorSignature
+        ) external whenNotPaused {
+            _assertElectionAcceptingVotes(vote.electionId);
+
+            if (validatorSignature.length == 0) revert MissingValidatorSignature();
+            _assertValidValidatorSignature(vote, validatorSignature);
+
+            _assertValidMerkleProof(vote.electionId, vote.voterLeaf, merkleProof);
+            if (_hasVoted[vote.electionId][vote.voterLeaf] && _votesUsed[vote.electionId][vote.nullifier] == 0) {
+                revert AlreadyVoted();
+            }
+            _enforceRevotePolicy(vote.electionId, vote.nullifier);
+            _assertValidVoteSignature(vote, signature);
+
+            _hasVoted[vote.electionId][vote.voterLeaf] = true;
+            voteRegistry.recordVote(vote.electionId, vote.nullifier, vote.candidateIds);
+            emit SignedVoteCast(vote.electionId, vote.nullifier, vote.selectionHash, vote.expectedSigner);
+        }
+        ```
+
+        Validación de firma institucional (`VALIDATION_TYPEHASH`, omite `voterLeaf`) y cooldown on-chain:
+
+        ```solidity
+        function _assertValidValidatorSignature(SignedVoteInput calldata vote, bytes calldata validatorSignature)
+            private view
+        {
+            bytes32 candidateIdsHash = keccak256(abi.encodePacked(vote.candidateIds));
+            bytes32 structHash = keccak256(abi.encode(
+                VALIDATION_TYPEHASH, vote.electionId, vote.nullifier,
+                vote.selectionHash, candidateIdsHash, vote.timestamp, vote.expectedSigner
+            ));
+            address signer = ECDSA.recover(_hashTypedDataV4(structHash), validatorSignature);
+            if (signer == address(0) || !hasRole(VALIDATOR_ROLE, signer)) {
+                revert InvalidValidatorSignature();
+            }
+        }
+
+        function _enforceRevotePolicy(uint256 electionId, bytes32 nullifier) private {
+            uint16 used = _votesUsed[electionId][nullifier];
+            if (used > 0 && !voteRegistry.revoteEnabled()) revert RevoteDisabled();
+            if (used > 0 && minIntervalSeconds > 0) {
+                uint256 unlockAt = uint256(_lastVoteAt[electionId][nullifier]) + minIntervalSeconds;
+                if (block.timestamp < unlockAt) revert RetryTooSoon(electionId, unlockAt - block.timestamp);
+            }
+            if (used >= maxVotesPerVoter) revert MaxVotesReached(electionId, maxVotesPerVoter);
+            _votesUsed[electionId][nullifier] = used + 1;
+            _lastVoteAt[electionId][nullifier] = uint64(block.timestamp);
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.voteRegistry {
+    voteRegistrySol = codeFile "VoteRegistry.sol" {
+      technology "Solidity ^0.8.24"
+      summary "Registro canónico por nullifier: allowlist sellada, multi-categoría, LAST_VOTE_WINS y recibos"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/registry/VoteRegistry.sol "contracts/registry/VoteRegistry.sol"
+      description '''
+        Almacena votos indexados únicamente por `voterHash` (nullifier anónimo), sella previamente los candidatos válidos (`registerCandidates`), restringe blancos/nulos a IDs reservados, sobrescribe selecciones previas si `revoteEnabled` está activo y emite `VoteUpdated` / `VoteCast` para reconstrucción auditable.
+
+        ```solidity
+        function recordVote(uint256 electionId, bytes32 voterHash, uint256[] calldata candidateIds)
+            external onlyRole(BALLOT_ROLE) whenNotPaused
+        {
+            uint256 length = candidateIds.length;
+            if (length == 0) revert EmptyBallotSelection();
+            if (length > MAX_CANDIDATES_PER_BALLOT) revert TooManyCandidates(length);
+            if (!_candidateSetSealed[electionId]) revert CandidateSetNotRegistered(electionId);
+
+            for (uint256 i = 0; i < length; ++i) {
+                uint256 candidateId = candidateIds[i];
+                if (!isVotableCandidate(electionId, candidateId)) {
+                    revert InvalidCandidateId(electionId, candidateId);
+                }
+                for (uint256 j = 0; j < i; ++j) {
+                    if (candidateIds[j] == candidateId) revert DuplicateCandidateId(candidateId);
+                }
+            }
+
+            VoterState storage state = _votes[electionId][voterHash];
+            bool isOverwrite = state.hasVoted;
+            if (isOverwrite) {
+                if (!revoteEnabled) revert RevoteDisabled();
+                unchecked { _totalRevotes[electionId] += 1; }
+                _clearPreviousSelection(electionId, voterHash, state);
+            } else {
+                state.hasVoted = true;
+                unchecked { _totalVotes[electionId] += 1; }
+                _receiptIncluded[voterHash] = true;
+            }
+
+            for (uint256 i = 0; i < length; ++i) {
+                uint256 candidateId = candidateIds[i];
+                _tallies[electionId][candidateId] += 1;
+                state.candidateIds.push(candidateId);
+                emit VoteUpdated(electionId, voterHash, SIN_VOTO_PREVIO, candidateId);
+            }
+            emit VoteCast(electionId, voterHash, candidateIds[0], isOverwrite);
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.tallyContract {
+    tallyPolicySol = codeFile "TallyPolicy.sol" {
+      technology "Solidity ^0.8.24"
+      summary "Enum de política de escrutinio (LAST_VOTE_WINS) inyectado por ElectionFactory en BallotContract"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/types/TallyPolicy.sol "contracts/types/TallyPolicy.sol"
+      description '''
+        Nota arquitectónica: en la implementación actual del repositorio `blockchain`, `TallyContract.sol` fue consolidado directamente dentro de `VoteRegistry.sol` y parametrizado mediante este tipo `TallyPolicy`.
+
+        ```solidity
+        enum TallyPolicy {
+            LAST_VOTE_WINS
+        }
+        ```
+      '''
+    }
+
+    voteRegistryTalliesSol = codeFile "VoteRegistry.sol (Conteo y Sobrescritura)" {
+      technology "Solidity ^0.8.24"
+      summary "Módulo de escrutinio consolidado en VoteRegistry: _clearPreviousSelection, tallies y ratio de revoto"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/registry/VoteRegistry.sol#L243-L331 "contracts/registry/VoteRegistry.sol#L243-L331"
+      description '''
+        Gestiona el decremento atómico con guarda anti-underflow (`TallyUnderflow`), la emisión de `VoteUpdated` para auditoría diferencial (VOTAR-326) y las consultas agregadas de participación, votos por candidato y métricas de revoto (`getRevoteStats`).
+
+        ```solidity
+        function getParticipationStats(uint256 electionId)
+            external view returns (uint256 totalVotes, uint256 blankVotes, uint256 nullVotes)
+        {
+            return (_totalVotes[electionId], _tallies[electionId][VOTO_BLANCO], _tallies[electionId][VOTO_NULO]);
+        }
+
+        function getRevoteStats(uint256 electionId)
+            external view returns (uint256 totalRevotes, uint256 uniqueVoters, uint256 overwriteRatio)
+        {
+            totalRevotes = _totalRevotes[electionId];
+            uniqueVoters = _totalVotes[electionId];
+            uint256 totalEvents = uniqueVoters + totalRevotes;
+            overwriteRatio = totalEvents == 0 ? 0 : (totalRevotes * 1e18) / totalEvents;
+        }
+
+        function _clearPreviousSelection(uint256 electionId, bytes32 voterHash, VoterState storage state) private {
+            uint256 previousLength = state.candidateIds.length;
+            for (uint256 i = 0; i < previousLength; ++i) {
+                uint256 previousCandidateId = state.candidateIds[i];
+                if (_tallies[electionId][previousCandidateId] == 0) {
+                    revert TallyUnderflow(electionId, previousCandidateId);
+                }
+                _tallies[electionId][previousCandidateId] -= 1;
+                emit VoteUpdated(electionId, voterHash, previousCandidateId, SIN_VOTO_PREVIO);
+            }
+            delete state.candidateIds;
+        }
+        ```
+      '''
+    }
+
+    tallyPolicySol -> voteRegistryTalliesSol "Define política LAST_VOTE_WINS ejecutada en"
+  }
+
+  extend votar.contracts.auditViewContract {
+    auditViewContractSol = codeFile "AuditViewContract.sol" {
+      technology "Solidity ^0.8.24"
+      summary "Fachada view sin gas ni whenNotPaused para auditoría pública de participación, tallies y recibos"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/audit/AuditViewContract.sol "contracts/audit/AuditViewContract.sol"
+      description '''
+        Expone lecturas `view` gratuitas delegando en `MerkleRootStore` y `VoteRegistry`. No aplica `whenNotPaused`, permitiendo auditoría externa incluso durante una pausa de emergencia (UAT-04) y sin revelar identidad del votante.
+
+        ```solidity
+        contract AuditViewContract {
+            MerkleRootStore public immutable merkleRootStore;
+            VoteRegistry public immutable voteRegistry;
+
+            function getElectionState(uint256 electionId) external view returns (MerkleRootStore.ElectionState) {
+                return merkleRootStore.getElectionState(electionId);
+            }
+
+            function getParticipationStats(uint256 electionId)
+                external view returns (uint256 totalVotes, uint256 blankVotes, uint256 nullVotes)
+            {
+                (totalVotes, blankVotes, nullVotes) = voteRegistry.getParticipationStats(electionId);
+            }
+
+            function getVotesByCandidate(uint256 electionId, uint256 candidateId) external view returns (uint256) {
+                return voteRegistry.getVotesByCandidate(electionId, candidateId);
+            }
+
+            function verifyReceipt(bytes32 receiptHash) external view returns (bool) {
+                return voteRegistry.verifyReceipt(receiptHash);
+            }
+
+            function getRevoteStats(uint256 electionId)
+                external view returns (uint256 totalRevotes, uint256 uniqueVoters, uint256 overwriteRatio)
+            {
+                (totalRevotes, uniqueVoters, overwriteRatio) = voteRegistry.getRevoteStats(electionId);
+            }
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.merkleRootStore {
+    merkleRootStoreSol = codeFile "MerkleRootStore.sol" {
+      technology "Solidity ^0.8.24"
+      summary "Ancla única e inmutable de Merkle Root por comicio, ventana UTC y máquina de estados on-chain"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/merkle/MerkleRootStore.sol "contracts/merkle/MerkleRootStore.sol"
+      description '''
+        Mantiene el estado del comicio (`DRAFT -> CONFIGURED -> OPEN -> CLOSED -> TALLIED`), la ventana temporal sellable (`setElectionWindow` / `lockConfig`) y el sello hermético de padrón (`publishRoot`), rechazando publicaciones tardías cuando el comicio ya está `OPEN`, `CLOSED` o `TALLIED`.
+
+        ```solidity
+        enum ElectionState { DRAFT, CONFIGURED, OPEN, CLOSED, TALLIED }
+
+        function setElectionWindow(uint256 electionId, uint256 startTime, uint256 endTime)
+            external onlyRole(ELECTION_ADMIN_ROLE) whenNotPaused
+        {
+            if (_configLocked[electionId]) revert ConfigLocked(electionId);
+            if (endTime == 0 || endTime <= startTime) revert InvalidElectionWindow();
+            _electionWindows[electionId] = ElectionWindow({startTime: startTime, endTime: endTime});
+            emit ElectionWindowSet(electionId, startTime, endTime);
+        }
+
+        function publishRoot(uint256 electionId, bytes32 root)
+            external onlyRole(MERKLE_UPDATER_ROLE) whenNotPaused
+        {
+            if (root == bytes32(0)) revert RootIsZero();
+            if (_roots[electionId].root != bytes32(0)) revert RootAlreadyPublished(electionId);
+            ElectionState currentState = _electionStates[electionId];
+            if (
+                currentState == ElectionState.OPEN || currentState == ElectionState.CLOSED
+                    || currentState == ElectionState.TALLIED
+            ) {
+                revert RootLocked(electionId);
+            }
+            uint256 timestamp = block.timestamp;
+            _roots[electionId] = MerkleRootRecord({root: root, timestamp: timestamp});
+            emit RootPublished(electionId, root, timestamp);
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.votarAccessControl {
+    votarAccessControlSol = codeFile "VotarAccessControl.sol" {
+      technology "Solidity ^0.8.24"
+      summary "Contrato base abstracto con roles RBAC del protocolo y pausa de emergencia con motivo auditable"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/access/VotarAccessControl.sol "contracts/access/VotarAccessControl.sol"
+      description '''
+        Combina OpenZeppelin `AccessControl` y `Pausable`. Define los cinco roles del sistema (`PAUSER_ROLE`, `MERKLE_UPDATER_ROLE`, `BALLOT_ROLE`, `ELECTION_ADMIN_ROLE`, `VALIDATOR_ROLE`) y sobrecarga `pause(string reason)` para registrar un motivo explícito en la cadena de auditoría.
+
+        ```solidity
+        abstract contract VotarAccessControl is AccessControl, Pausable {
+            bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+            bytes32 public constant MERKLE_UPDATER_ROLE = keccak256("MERKLE_UPDATER_ROLE");
+            bytes32 public constant BALLOT_ROLE = keccak256("BALLOT_ROLE");
+            bytes32 public constant ELECTION_ADMIN_ROLE = keccak256("ELECTION_ADMIN_ROLE");
+            bytes32 public constant VALIDATOR_ROLE = keccak256("VALIDATOR_ROLE");
+
+            event Paused(address indexed account, string reason);
+
+            constructor(address admin) {
+                if (admin == address(0)) revert AdminIsZeroAddress();
+                _grantRole(DEFAULT_ADMIN_ROLE, admin);
+            }
+
+            function pause(string calldata reason) external onlyRole(PAUSER_ROLE) {
+                _pauseWithReason(reason);
+            }
+
+            function unpause() external onlyRole(PAUSER_ROLE) {
+                _unpause();
+            }
+
+            function _pauseWithReason(string memory reason) private {
+                _pause();
+                emit Paused(_msgSender(), reason);
+            }
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.accessControlHarness {
+    accessControlHarnessSol = codeFile "AccessControlHarness.sol" {
+      technology "Solidity ^0.8.24 (Mock / Test)"
+      summary "Contrato harness concreto para pruebas unitarias de RBAC y modificador whenNotPaused"
+      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/mocks/AccessControlHarness.sol "contracts/mocks/AccessControlHarness.sol"
+      description '''
+        Expone métodos mínimos (`updateMerkleRoot` y `recordBallotOp`) protegidos por `onlyRole(...)` y `whenNotPaused` para verificar en Hardhat las reglas heredadas de `VotarAccessControl`.
+
+        ```solidity
+        contract AccessControlHarness is VotarAccessControl {
+            bytes32 public lastMerkleRoot;
+            uint256 public lastBallotValue;
+
+            constructor(address admin) VotarAccessControl(admin) {}
+
+            function updateMerkleRoot(bytes32 root) external onlyRole(MERKLE_UPDATER_ROLE) {
+                lastMerkleRoot = root;
+            }
+
+            function recordBallotOp(uint256 value) external onlyRole(BALLOT_ROLE) whenNotPaused {
+                lastBallotValue = value;
+            }
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.ozMerkleProof {
+    ozMerkleProofSol = codeFile "MerkleProof.sol" {
+      technology "OpenZeppelin Contracts v5.6.1"
+      summary "Librería estándar para verificar pruebas de inclusión en árboles de Merkle conmutativos"
+      link https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.6.1/contracts/utils/cryptography/MerkleProof.sol "OpenZeppelin MerkleProof.sol"
+      description '''
+        Utilizada por `BallotContract._assertValidMerkleProof` para reconstruir la raíz desde `leaf` y el vector `proof` mediante `Hashes.commutativeKeccak256` (compatible con `StandardMerkleTree`).
+
+        ```solidity
+        function verify(bytes32[] memory proof, bytes32 root, bytes32 leaf) internal pure returns (bool) {
+            return processProof(proof, leaf) == root;
+        }
+
+        function processProof(bytes32[] memory proof, bytes32 leaf) internal pure returns (bytes32) {
+            bytes32 computedHash = leaf;
+            for (uint256 i = 0; i < proof.length; i++) {
+                computedHash = Hashes.commutativeKeccak256(computedHash, proof[i]);
+            }
+            return computedHash;
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.ozECDSA {
+    ozECDSASol = codeFile "ECDSA.sol" {
+      technology "OpenZeppelin Contracts v5.6.1"
+      summary "Recuperación segura de firmantes secp256k1 con protección contra maleabilidad EIP-2"
+      link https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.6.1/contracts/utils/cryptography/ECDSA.sol "OpenZeppelin ECDSA.sol"
+      description '''
+        Usada por `BallotContract` tanto para la firma efímera del votante (`Vote`) como para la firma institucional de la Entidad de Firmas Digitales (`Validation`), rechazando valores `s` en la mitad superior de la curva.
+
+        ```solidity
+        function recover(bytes32 hash, bytes memory signature) internal pure returns (address) {
+            (address recovered, RecoverError error, bytes32 errorArg) = tryRecover(hash, signature);
+            _throwError(error, errorArg);
+            return recovered;
+        }
+
+        function tryRecover(bytes32 hash, uint8 v, bytes32 r, bytes32 s)
+            internal pure returns (address recovered, RecoverError err, bytes32 errArg)
+        {
+            if (uint256(s) > 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0) {
+                return (address(0), RecoverError.InvalidSignatureS, s);
+            }
+            address signer = ecrecover(hash, v, r, s);
+            if (signer == address(0)) {
+                return (address(0), RecoverError.InvalidSignature, bytes32(0));
+            }
+            return (signer, RecoverError.NoError, bytes32(0));
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.ozAccessControl {
+    ozAccessControlSol = codeFile "AccessControl.sol" {
+      technology "OpenZeppelin Contracts v5.6.1"
+      summary "Control de acceso basado en roles bytes32 con jerarquía adminRole y eventos auditables"
+      link https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.6.1/contracts/access/AccessControl.sol "OpenZeppelin AccessControl.sol"
+      description '''
+        Provee el modificador `onlyRole(role)`, la verificación `_checkRole` y las primitivas `_grantRole` / `renounceRole` usadas por `VotarAccessControl` y `ElectionFactory` en el traspaso seguro de administración al Multisig.
+
+        ```solidity
+        modifier onlyRole(bytes32 role) {
+            _checkRole(role);
+            _;
+        }
+
+        function hasRole(bytes32 role, address account) public view virtual returns (bool) {
+            return _roles[role].hasRole[account];
+        }
+
+        function grantRole(bytes32 role, address account) public virtual onlyRole(getRoleAdmin(role)) {
+            _grantRole(role, account);
+        }
+
+        function renounceRole(bytes32 role, address callerConfirmation) public virtual {
+            if (callerConfirmation != _msgSender()) revert AccessControlBadConfirmation();
+            _revokeRole(role, callerConfirmation);
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.contracts.ozPausable {
+    ozPausableSol = codeFile "Pausable.sol" {
+      technology "OpenZeppelin Contracts v5.6.1"
+      summary "Mecanismo circuit-breaker con modificadores whenNotPaused y whenPaused"
+      link https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.6.1/contracts/utils/Pausable.sol "OpenZeppelin Pausable.sol"
+      description '''
+        Heredado por `VotarAccessControl` para habilitar la suspensión de emergencia de funciones de escritura (`createElection`, `publishRoot`, `castSignedVote`, `recordVote`) manteniendo disponibles las lecturas públicas de `AuditViewContract`.
+
+        ```solidity
+        modifier whenNotPaused() {
+            _requireNotPaused();
+            _;
+        }
+
+        function _requireNotPaused() internal view virtual {
+            if (paused()) revert EnforcedPause();
+        }
+
+        function _pause() internal virtual whenNotPaused {
+            _paused = true;
+            emit Paused(_msgSender());
+        }
+        ```
+      '''
+    }
+  }
+}
+
+views 'Nivel 4 — Código / Contratos On-Chain' {
+  view contracts_electionFactory_code of votar.contracts.electionFactory {
+    title "ElectionFactory.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_ballotContract_code of votar.contracts.ballotContract {
+    title "BallotContract.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_voteRegistry_code of votar.contracts.voteRegistry {
+    title "VoteRegistry.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_tallyContract_code of votar.contracts.tallyContract {
+    title "TallyPolicy.sol y Conteo en VoteRegistry"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_auditViewContract_code of votar.contracts.auditViewContract {
+    title "AuditViewContract.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_merkleRootStore_code of votar.contracts.merkleRootStore {
+    title "MerkleRootStore.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_votarAccessControl_code of votar.contracts.votarAccessControl {
+    title "VotarAccessControl.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_accessControlHarness_code of votar.contracts.accessControlHarness {
+    title "AccessControlHarness.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_ozMerkleProof_code of votar.contracts.ozMerkleProof {
+    title "OpenZeppelin MerkleProof.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_ozECDSA_code of votar.contracts.ozECDSA {
+    title "OpenZeppelin ECDSA.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_ozAccessControl_code of votar.contracts.ozAccessControl {
+    title "OpenZeppelin AccessControl.sol"
+    include *
+    autoLayout TopBottom
+  }
+
+  view contracts_ozPausable_code of votar.contracts.ozPausable {
+    title "OpenZeppelin Pausable.sol"
+    include *
+    autoLayout TopBottom
+  }
+}

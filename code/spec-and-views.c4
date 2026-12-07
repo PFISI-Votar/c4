@@ -1,0 +1,33 @@
+specification {
+  element codeFile {
+    notation "Nivel 4: Archivo de Código"
+    style {
+      shape document
+      color slate
+    }
+  }
+}
+
+views {
+  view dashboard_components of votar.dashboard {
+    title "Diagrama de Componentes (Nivel 3) - Dashboard Público"
+    description "Componentes públicos de visualización de escrutinio, transacciones, exportación de participación y verificación local."
+
+    include *
+    include auditor
+    include votar.api
+    include rpc
+
+    autoLayout TopBottom
+  }
+
+  view db_components of votar.db {
+    title "Diagrama de Componentes (Nivel 3) - Base de Datos Relacional"
+    description "Esquemas de persistencia off-chain en PostgreSQL 16 (sin vínculo identidad-voto)."
+
+    include *
+    include votar.api
+
+    autoLayout TopBottom
+  }
+}

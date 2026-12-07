@@ -1,0 +1,862 @@
+model {
+  extend votar.api.apiRouter {
+    mainTs = codeFile "main.ts" {
+      technology "NestJS Bootstrap"
+      summary "Entrypoint del backend: hidrata secretos del vault antes de NestFactory.create"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/main.ts "src/main.ts"
+      description '''
+        Ejecuta `hydrateSecretsFromVault()` previo a instanciar NestJS para que `ConfigService` nunca consuma claves en claro de `.env` en producción.
+
+        ```ts
+        async function bootstrap() {
+          await hydrateSecretsFromVault();
+          const app = await NestFactory.create<NestExpressApplication>(AppModule);
+          configureApp(app);
+          const configService = app.get(ConfigService);
+          await app.listen(configService.get<number>('PORT') ?? 3000);
+        }
+        ```
+      '''
+    }
+
+    configureAppTs = codeFile "configure-app.ts" {
+      technology "NestJS / Express / Swagger"
+      summary "Configura trust proxy, Helmet/security headers, CORS, ValidationPipe global, filtros y OpenAPI"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/common/bootstrap/configure-app.ts "src/common/bootstrap/configure-app.ts"
+      description '''
+        Aplica middleware de métricas, cookies, HTTPS obligatorio en producción, `ValidationPipe` estricto (`whitelist`, `forbidNonWhitelisted`), manejo global de errores sin filtrar PII y Swagger en `/api/docs`.
+
+        ```ts
+        export const configureApp = (app: NestExpressApplication): void => {
+          const isProduction = resolveIsProduction(configService);
+          if (isProduction) app.set('trust proxy', 1);
+          applySecurityHeaders(app, isProduction);
+          app.use(cookieParser());
+          app.enableCors(buildCorsOptions(configService));
+          app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+          app.useGlobalFilters(new GlobalExceptionFilter(), new UploadTooLargeFilter());
+          SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swaggerConfig));
+        };
+        ```
+      '''
+    }
+
+    appModuleTs = codeFile "app.module.ts" {
+      technology "NestJS Module"
+      summary "Módulo raíz que ensambla Vault, TypeORM, Auth, Elecciones, Padrón, Voto, Relayer, EntidadFirmas y Audit"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/app.module.ts "src/app.module.ts"
+      description '''
+        Valida variables de entorno con Joi (`envValidationSchema`), conecta PostgreSQL async (`getDatabaseConfig`) e importa todos los dominios funcionales.
+
+        ```ts
+        @Module({
+          imports: [
+            ConfigModule.forRoot({ isGlobal: true, validationSchema: envValidationSchema }),
+            VaultModule,
+            CommonRateLimitModule,
+            TypeOrmModule.forRootAsync({ imports: [ConfigModule], inject: [ConfigService], useFactory: getDatabaseConfig }),
+            AuthModule, BlockchainModule, ElectoralImageModule, EleccionesModule,
+            EscrutinioModule, PadronModule, VotoModule, DashboardPublicoModule,
+            CategoriasModule, AuditModule, EntidadFirmasModule, ConfiguracionSistemaModule,
+            FaucetModule, BackupModule, RelayerModule,
+          ],
+        })
+        export class AppModule {}
+        ```
+      '''
+    }
+
+    ipRateLimitGuardTs = codeFile "ip-rate-limit.guard.ts" {
+      technology "NestJS Guard"
+      summary "Rate limiting por IP y bucket (AUTH/PUBLIC/WRITE) con cabecera Retry-After (HTTP 429)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/common/rate-limit/ip-rate-limit.guard.ts "src/common/rate-limit/ip-rate-limit.guard.ts"
+      description '''
+        Evalúa la política declarada mediante `@RateLimit` sobre la IP real resuelta tras proxy y devuelve `429 Too Many Requests` si excede la ventana.
+
+        ```ts
+        canActivate(context: ExecutionContext): boolean {
+          const options = this.reflector.getAllAndOverride<RateLimitOptions>(RATE_LIMIT_METADATA_KEY, [context.getHandler(), context.getClass()]);
+          if (!options) return true;
+          const policy = this.rateLimitConfig.resolvePolicy(options);
+          const bucketKey = `${resolveClientIp(request)}:${options.bucket ?? options.tier}`;
+          const result = this.store.checkAndRecord(bucketKey, policy.maxAttempts, policy.windowMs);
+          if (!result.allowed) {
+            response.setHeader('Retry-After', String(result.retryAfterSeconds));
+            throw new HttpException(policy.message, HttpStatus.TOO_MANY_REQUESTS);
+          }
+          return true;
+        }
+        ```
+      '''
+    }
+
+    mainTs -> configureAppTs "Aplica pipeline HTTP y Swagger"
+    mainTs -> appModuleTs "Instancia contenedor NestJS raíz"
+    appModuleTs -> ipRateLimitGuardTs "Registra CommonRateLimitModule global"
+  }
+
+  extend votar.api.jwtValidator {
+    authServiceTs = codeFile "auth.service.ts" {
+      technology "NestJS / JWT / TOTP"
+      summary "Autentica autoridad contra Autogestión UTN, exige 2FA TOTP y emite par access+refresh con sid"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/services/auth.service.ts "src/auth/services/auth.service.ts"
+      description '''
+        Verifica credenciales institucionales vía `AutogestionService`, comprueba rol en `autoridad_electoral` e inicia desafío `2fa_challenge` antes de emitir tokens RS256.
+
+        ```ts
+        const hash = await this.autogestionService.login(nick, dto.password);
+        const usuario = await this.autogestionService.fetchUsuario(nick, hash);
+        const autoridad = await this.findAutoridad(nick, sub);
+        const role = this.resolveJwtRole(autoridad);
+        if (role === JwtRole.ELECTION_ADMIN && autoridad) {
+          if (autoridad.totpEnabled && autoridad.totpSecret) {
+            const challengeToken = await this.issueTwoFactorChallenge(identity, 'verify');
+            return { kind: 'two_factor', twoFactor: { status: 'verify_required', challengeToken } };
+          }
+        }
+        ```
+      '''
+    }
+
+    autogestionServiceTs = codeFile "autogestion.service.ts" {
+      technology "Fetch / Basic Auth"
+      summary "Cliente server-side contra webservice Autogestión UTN FRVM (US-313)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/services/autogestion.service.ts "src/auth/services/autogestion.service.ts"
+      description '''
+        Ejecuta `POST /login` y `GET /usuarios` (Basic Auth con `hashActual`) desde el backend sin exponer credenciales en el navegador.
+
+        ```ts
+        async login(nick: string, password: string): Promise<string> {
+          const response = await fetch(`${this.baseUrl}/login`, {
+            method: 'POST',
+            headers: { Accept: '*/*', nick, password },
+          });
+          if (!response.ok) throw new UnauthorizedException('Credenciales institucionales inválidas');
+          const data = (await response.json()) as AutogestionLoginResponse;
+          return data.hashActual;
+        }
+        ```
+      '''
+    }
+
+    jwtStrategyTs = codeFile "jwt.strategy.ts" {
+      technology "Passport JWT / RS256 / JWKS"
+      summary "Valida firma RS256 vía JwksService y verifica en BD que la sesión sid siga activa (VOTAR-492)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/strategies/jwt.strategy.ts "src/auth/strategies/jwt.strategy.ts"
+      description '''
+        Extrae `votar_access_token` de cookie o Bearer, verifica `iss`/`aud`/`exp` con llave pública JWKS y valida `refresh_session` activa para revocación inmediata.
+
+        ```ts
+        async validate(payload: JwtPayload & { purpose?: string }): Promise<JwtPayload> {
+          if (payload.purpose === '2fa_challenge' || !payload.role) {
+            throw new UnauthorizedException('Token de acceso inválido');
+          }
+          if (typeof payload.sid !== 'number') {
+            throw new UnauthorizedException('session_revoked: token sin sid');
+          }
+          await this.refreshTokenService.validateActiveSession(payload.sid);
+          return payload;
+        }
+        ```
+      '''
+    }
+
+    rolesGuardTs = codeFile "roles.guard.ts" {
+      technology "NestJS Guard"
+      summary "Exige claim role requerido, lanza 403 y registra ACCESO_DENEGADO en AuditLogger (US-313)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/guards/roles.guard.ts "src/auth/guards/roles.guard.ts"
+      description '''
+        Compara `user.role` contra `@Roles(...)` y ante insuficiencia de permisos audita el intento antes de responder HTTP 403.
+
+        ```ts
+        const hasRole = requiredRoles.includes(user.role);
+        if (!hasRole) {
+          await this.logAccesoDenegado(request, user.sub, user.role);
+          throw new ForbiddenException('Acceso denegado');
+        }
+        return true;
+        ```
+      '''
+    }
+
+    authCookieUtilTs = codeFile "auth-cookie.util.ts" {
+      technology "Express CookieOptions"
+      summary "Emite y limpia cookies HttpOnly, Secure (prod) y SameSite=Strict (VOTAR-487)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/utils/auth-cookie.util.ts "src/auth/utils/auth-cookie.util.ts"
+      description '''
+        Aplica atributos uniformes `httpOnly: true, sameSite: 'strict', path: '/'` para sesión admin/votante y `SameSite=Lax` solo para la cookie efímera de estado Google OAuth.
+
+        ```ts
+        export const AUTH_COOKIE_SAME_SITE = 'strict' as const;
+
+        const sessionCookieOptions = (secure: boolean): CookieOptions => ({
+          httpOnly: true,
+          secure,
+          sameSite: AUTH_COOKIE_SAME_SITE,
+          path: '/',
+        });
+
+        export const setVoterAccessTokenCookie = (response: Response, token: string, options: AuthCookieOptions) => {
+          response.cookie(VOTER_ACCESS_COOKIE_NAME, token, {
+            ...sessionCookieOptions(options.secure),
+            maxAge: options.maxAgeSeconds * 1000,
+          });
+        };
+        ```
+      '''
+    }
+
+    authServiceTs -> autogestionServiceTs "Valida legajo y clave institucional server-side"
+    authServiceTs -> authCookieUtilTs "Emite cookies HttpOnly tras 2FA"
+    jwtStrategyTs -> rolesGuardTs "Puebla request.user para control RBAC"
+  }
+
+  extend votar.api.googleOidcService {
+    googleOidcServiceTs = codeFile "google-oidc.service.ts" {
+      technology "OAuth 2.0 / OIDC / AES-256-GCM / HKDF"
+      summary "Genera state+nonce cifrados AES-256-GCM, intercambia code y valida id_token contra JWKS Google"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/services/google-oidc.service.ts "src/auth/services/google-oidc.service.ts"
+      description '''
+        Sella la cookie de estado con clave derivada vía HKDF, valida `state` con `timingSafeEqual`, verifica firma RS256 del `id_token` con JWKS cacheado y exige `email_verified === true`.
+
+        ```ts
+        async authenticateCallback(code: string, state: string, stateCookie: string | undefined) {
+          const oauthState = this.parseAndValidateState(state, stateCookie);
+          const idToken = await this.exchangeAuthorizationCode(code);
+          const payload = await this.verifyIdToken(idToken, oauthState.nonce);
+          if (!payload.sub || !payload.email || payload.email_verified !== true) {
+            throw new UnauthorizedException('Identidad de Google inválida');
+          }
+          return {
+            idEleccion: oauthState.idEleccion,
+            identity: { sub: payload.sub, email: payload.email.trim().toLowerCase(), name: payload.name?.trim() },
+          };
+        }
+        ```
+      '''
+    }
+
+    votanteAuthControllerTs = codeFile "votante-auth.controller.ts" {
+      technology "NestJS Controller"
+      summary "Rutas /auth/votante/login, /auth/votante/google, /google/callback, /me y /logout"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/controllers/votante-auth.controller.ts "src/auth/controllers/votante-auth.controller.ts"
+      description '''
+        Inicia el redirect a Google con cookie `state` cifrada y en el callback emite `votar_voter_access_token` (`SameSite=Strict`) tras validar elegibilidad en el padrón.
+
+        ```ts
+        @Get('google/callback')
+        async finishGoogleLogin(@Query('code') code, @Query('state') state, @Req() req, @Res() res) {
+          const stateCookie = req.cookies?.[GOOGLE_OAUTH_STATE_COOKIE_NAME];
+          const { identity, idEleccion } = await this.googleOidcService.authenticateCallback(code, state, stateCookie);
+          const { accessToken } = await this.votanteAuthService.loginWithGoogle(idEleccion, identity);
+          setVoterAccessTokenCookie(res, accessToken, { maxAgeSeconds: ttl, secure });
+          clearGoogleOAuthStateCookie(res);
+          res.redirect(`/comicios/${idEleccion}/votar`);
+        }
+        ```
+      '''
+    }
+
+    votanteAuthServiceTs = codeFile "votante-auth.service.ts" {
+      technology "NestJS Service / PadronEligibility"
+      summary "Verifica pertenencia al padrón por DNI/EMAIL y emite JWT RS256 acotado a idEleccion"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/services/votante-auth.service.ts "src/auth/services/votante-auth.service.ts"
+      description '''
+        Calcula `hashVotante(dni, email, criterioHash)` para Autogestión o Google OIDC, consulta `PadronEligibilityService` y emite sesión `JwtRole.VOTER`.
+
+        ```ts
+        const votanteHash = hashVotante(dni ?? '', email ?? undefined, criterioHash);
+        const habilitado = await this.padronEligibilityService.isVotanteHabilitado(idEleccion, votanteHash);
+        if (!habilitado) {
+          throw new UnauthorizedException(VOTANTE_CREDENCIALES_INVALIDAS);
+        }
+        return this.issueVoterSession({ sub: persona.legajo?.toString() ?? nick, votanteHash, idEleccion });
+        ```
+      '''
+    }
+
+    votanteAuthControllerTs -> googleOidcServiceTs "Delega creación de state y verificación de callback"
+    votanteAuthControllerTs -> votanteAuthServiceTs "Valida email/identidad contra el padrón y emite JWT"
+  }
+
+  extend votar.api.rulesEngine {
+    rulesEngineServiceTs = codeFile "rules-engine.service.ts" {
+      technology "NestJS Service"
+      summary "Valida mínimo de postulantes por categoría y lista antes de oficializar (VOTAR-319)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/rules-engine/rules-engine.service.ts "src/eleccion/rules-engine/rules-engine.service.ts"
+      description '''
+        Verifica que toda lista presentada cubra `categoria.minimoPostulantes` en cada categoría antes de pasar a `CONFIGURADA`.
+
+        ```ts
+        for (const lista of context.listas) {
+          for (const categoria of categoriasConMinimo) {
+            const cantidadActual = lista.candidatos.filter(
+              (c) => c.idCategoria === categoria.idCategoria,
+            ).length;
+            if (cantidadActual < categoria.minimoPostulantes) {
+              violations.push({ idLista: lista.idLista, idCategoria: categoria.idCategoria, faltantes: categoria.minimoPostulantes - cantidadActual /* ... */ });
+            }
+          }
+        }
+        ```
+      '''
+    }
+
+    configuracionComicioServiceTs = codeFile "configuracion-comicio.service.ts" {
+      technology "NestJS Service / TypeORM"
+      summary "Valida y persiste métodos auth, política de revoto, voto nulo, visibilidad y popup BUD"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/configuracion-comicio/services/configuracion-comicio.service.ts "src/eleccion/configuracion-comicio/services/configuracion-comicio.service.ts"
+      description '''
+        Controla reglas de negocio de configuración electoral: mínimo 1 método de auth, rangos de `maxVotosPorVotante`/`minIntervaloSegundos`, editabilidad según estado y auditoría de cambios.
+
+        ```ts
+        assertMetodosAutenticacionValidos(metodos: MetodoAutenticacion[]): void {
+          if (!metodos || metodos.length === 0) {
+            throw new CrearEleccionValidationException([
+              { field: 'metodosAutenticacion', message: 'Debe definir al menos un método de inicio de sesión activo.' },
+            ]);
+          }
+        }
+        ```
+      '''
+    }
+
+    configuracionComicioServiceTs -> rulesEngineServiceTs "Complementa reglas previas a oficialización"
+  }
+
+  extend votar.api.archivarComicioService {
+    archivarComicioServiceTs = codeFile "archivar-comicio.service.ts" {
+      technology "NestJS Service"
+      summary "Transiciona CERRADA -> ARCHIVADA solo en PostgreSQL sin tocar Sepolia (VOTAR-322)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/archivar-comicio.service.ts "src/eleccion/services/archivar-comicio.service.ts"
+      description '''
+        Ejecuta el archivado lógico off-chain preservando intactos los contratos on-chain y las vistas públicas del dashboard.
+
+        ```ts
+        async archivarManual(idEleccion: number, actorId: string, ipOrigen?: string): Promise<Eleccion> {
+          const eleccionArchivada = await this.electionStateService.transitionToArchivada(idEleccion);
+          await this.auditLoggerService.logComicioArchivado({ idEleccion, actorId, timestamp: new Date(), ipOrigen });
+          this.eleccionGateway.emitEleccionArchivada(eleccionArchivada.idEleccion);
+          return eleccionArchivada;
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.api.pausaComicioService {
+    pausaComicioServiceTs = codeFile "pausa-comicio.service.ts" {
+      technology "NestJS / TypeORM / BlockchainService"
+      summary "Orquesta confirmaciones n-of-m entre cuentas PAUSER antes de pause/unpause on-chain (VOTAR-347)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/pausa/services/pausa-comicio.service.ts "src/eleccion/pausa/services/pausa-comicio.service.ts"
+      description '''
+        Impide que una única autoridad pause o reanude sola: exige `PAUSE_CONFIRMATIONS_REQUIRED` (default 2) firmas de cuentas `PAUSER` distintas antes de invocar `pauseElection` / `unpauseElection`.
+
+        ```ts
+        const yaConfirmo = await this.confirmacionRepository.findOne({ where: { idSolicitud: solicitud.idSolicitud, actorHash } });
+        if (yaConfirmo) throw new ConflictException('Se necesita una autoridad PAUSER distinta.');
+        await this.confirmacionRepository.save(this.confirmacionRepository.create({ idSolicitud: solicitud.idSolicitud, actorHash }));
+        const confirmaciones = await this.confirmacionRepository.count({ where: { idSolicitud: solicitud.idSolicitud } });
+        if (confirmaciones < this.umbralConfirmaciones()) return { tipo, confirmaciones, requeridas, ejecutada: false };
+        return this.ejecutar(eleccion, solicitud, tipo, actorId, confirmaciones, requeridas, ipOrigen);
+        ```
+      '''
+    }
+
+    pauserRoleGuardTs = codeFile "pauser-role.guard.ts" {
+      technology "NestJS Guard"
+      summary "Exige rol PAUSER en autoridad_electoral y audita intentos 403 (VOTAR-347)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/auth/guards/pauser-role.guard.ts "src/auth/guards/pauser-role.guard.ts"
+      description '''
+        Restringe endpoints críticos (pausa/reanudación, revocación de sesiones, bloqueo auth) verificando `autoridad.rol === RolAutoridad.PAUSER`.
+
+        ```ts
+        const autoridad = await this.autoridadRepository.findOne({ where: { identificadorSso: user.sub } });
+        if (!autoridad || autoridad.rol !== RolAutoridad.PAUSER) {
+          await this.logAccesoDenegado(request, user.sub);
+          throw new ForbiddenException('Esta cuenta no tiene el rol PAUSER requerido');
+        }
+        return true;
+        ```
+      '''
+    }
+
+    pauserRoleGuardTs -> pausaComicioServiceTs "Habilita llamadas de pausa/reanudación solo a cuentas PAUSER"
+  }
+
+  extend votar.api.actaAperturaService {
+    actaAperturaServiceTs = codeFile "acta-apertura.service.ts" {
+      technology "NestJS Service"
+      summary "Compila padrón, oferta publicada, Merkle root, contratos y plantilla del Acta de Apertura (VOTAR-374)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/acta-apertura.service.ts "src/eleccion/services/acta-apertura.service.ts"
+      description '''
+        Agrega en paralelo resumen del padrón, oferta oficializada, estado on-chain y plantilla configurable para renderizar el PDF en el navegador.
+
+        ```ts
+        const [padron, oferta, onChain, configuracion] = await Promise.all([
+          this.padronService.obtenerResumenPadron(idEleccion),
+          this.ofertaElectoralQueryService.obtenerOfertaPublicada(idEleccion),
+          this.blockchainService.getContratoEstadoOnChain(idEleccion),
+          this.configuracionSistemaService.obtener(),
+        ]);
+        return { idEleccion, padron, categorias: this.buildCategorias(oferta.categorias, oferta.listas), merkleRoot: onChain.merkleRoot, contratos: onChain.contratos, plantilla: configuracion.actaAperturaPlantilla };
+        ```
+      '''
+    }
+  }
+
+  extend votar.api.actaCierreService {
+    actaCierreServiceTs = codeFile "acta-cierre.service.ts" {
+      technology "NestJS Service"
+      summary "Compila escrutinio final congelado + evidencia on-chain y registra SHA-256 del PDF (VOTAR-375)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/acta-cierre.service.ts "src/eleccion/services/acta-cierre.service.ts"
+      description '''
+        Reutiliza `EscrutinioService` y `BlockchainService` para componer el Acta de Cierre y audita el hash SHA-256 del PDF generado por la autoridad.
+
+        ```ts
+        async generar(idEleccion: number): Promise<ActaCierreResponseDto> {
+          const eleccion = await this.obtenerEleccionCerrada(idEleccion);
+          const [escrutinio, onChain, configuracion] = await Promise.all([
+            this.escrutinioService.obtenerResultados(idEleccion),
+            this.blockchainService.getContratoEstadoOnChain(idEleccion),
+            this.configuracionSistemaService.obtener(),
+          ]);
+          return { idEleccion, participacion: escrutinio.participacion, candidatos: escrutinio.candidatos, merkleRoot: onChain.merkleRoot, contratos: onChain.contratos /* ... */ };
+        }
+        ```
+      '''
+    }
+  }
+
+  extend votar.api.lifecycleManager {
+    aperturaComicioServiceTs = codeFile "apertura-comicio.service.ts" {
+      technology "NestJS Service"
+      summary "Valida padrón + Merkle on-chain, pasa a ABIERTA, habilita dashboard en vivo y emite WS (VOTAR-320)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/apertura-comicio.service.ts "src/eleccion/services/apertura-comicio.service.ts"
+      description '''
+        Comprueba que la raíz Merkle esté publicada y verificada en `MerkleRootStore` antes de abrir el comicio y sincroniza `OPEN` on-chain.
+
+        ```ts
+        await this.validarPrecondicionesApertura(eleccion);
+        const eleccionAbierta = await this.electionStateService.transitionToAbierta(idEleccion);
+        await this.habilitarResultadosTiempoReal(idEleccion);
+        await this.registrarSnapshotApertura(eleccionAbierta, 'MANUAL', actorId, now);
+        await this.auditLoggerService.logComicioAbierto({ idEleccion, actorId, modo: 'MANUAL', timestamp: now, ipOrigen });
+        this.eleccionGateway.emitEleccionAbierta(eleccionAbierta.idEleccion);
+        ```
+      '''
+    }
+
+    cierreComicioServiceTs = codeFile "cierre-comicio.service.ts" {
+      technology "NestJS Service"
+      summary "Sincroniza CLOSED on-chain, congela snapshot de dashboard y toma muestra final (VOTAR-321)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/cierre-comicio.service.ts "src/eleccion/services/cierre-comicio.service.ts"
+      description '''
+        Ejecuta transición a `CERRADA`, fija `mostrarResultadosTiempoReal=false` (congelando indicadores), persiste muestra final de participación y emite `eleccion:cerrada`.
+
+        ```ts
+        const eleccionCerrada = await this.electionStateService.transitionToCerrada(idEleccion);
+        await this.congelarSnapshotDashboard(idEleccion);
+        await this.tomarMuestraFinalParticipacion(idEleccion);
+        await this.auditLoggerService.logComicioCerrado({ idEleccion, actorId, modo, timestamp: now, ipOrigen });
+        this.eleccionGateway.emitEleccionCerrada(eleccionCerrada.idEleccion);
+        ```
+      '''
+    }
+
+    aperturaAutoSchedulerTs = codeFile "apertura-automatica.scheduler.ts" {
+      technology "NestJS Scheduler"
+      summary "Polling cada 60s para abrir comicios CONFIGURADA cuya fechaInicio venció"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/apertura-automatica.scheduler.ts "src/eleccion/services/apertura-automatica.scheduler.ts"
+      description '''
+        Busca comicios en `CONFIGURADA` con `fechaInicio <= now` y delega a `AperturaComicioService.abrirAutomatico`.
+
+        ```ts
+        const eleccionesParaAbrir = await this.eleccionRepository.find({
+          where: { estado: EleccionEstado.CONFIGURADA, fechaInicio: LessThanOrEqual(now) },
+        });
+        for (const eleccion of eleccionesParaAbrir) {
+          await this.aperturaComicioService.abrirAutomatico(eleccion.idEleccion);
+        }
+        ```
+      '''
+    }
+
+    cierreAutoSchedulerTs = codeFile "cierre-automatico.scheduler.ts" {
+      technology "NestJS Scheduler"
+      summary "Polling cada 60s para cerrar comicios ABIERTA cuya fechaFin venció"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/cierre-automatico.scheduler.ts "src/eleccion/services/cierre-automatico.scheduler.ts"
+      description '''
+        Detecta elecciones en `ABIERTA` con `fechaFin <= now` y dispara `CierreComicioService.cerrarAutomatico`.
+
+        ```ts
+        const eleccionesParaCerrar = await this.eleccionRepository.find({
+          where: { estado: EleccionEstado.ABIERTA, fechaFin: LessThanOrEqual(now) },
+        });
+        for (const eleccion of eleccionesParaCerrar) {
+          await this.cierreComicioService.cerrarAutomatico(eleccion.idEleccion);
+        }
+        ```
+      '''
+    }
+
+    aperturaAutoSchedulerTs -> aperturaComicioServiceTs "Dispara apertura automática al vencer fechaInicio"
+    cierreAutoSchedulerTs -> cierreComicioServiceTs "Dispara cierre automático al vencer fechaFin"
+  }
+
+  extend votar.api.padronModule {
+    padronModuleTs = codeFile "padron.module.ts" {
+      technology "NestJS Module"
+      summary "Ensambla PadronController, PadronService, MerkleBuilderService y PadronEligibilityService"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/padron.module.ts "src/padron/padron.module.ts"
+      description '''
+        Conecta entidades `PadronElectoral`, `PadronVotante` y `MerkleTree` con auditoría y blockchain.
+
+        ```ts
+        @Module({
+          imports: [AuditModule, BlockchainModule, forwardRef(() => EleccionesModule), TypeOrmModule.forFeature([PadronElectoral, PadronVotante, MerkleTree, Eleccion])],
+          controllers: [PadronController, PadronPublicController],
+          providers: [PadronService, MerkleBuilderService, PadronEligibilityService, { provide: PADRON_REPOSITORY, useClass: PadronRepository }],
+          exports: [PadronEligibilityService, PadronService],
+        })
+        export class PadronModule {}
+        ```
+      '''
+    }
+
+    padronControllerTs = codeFile "padron.controller.ts" {
+      technology "NestJS / Multer (5 MB)"
+      summary "Endpoints admin de padrón: import CSV/Excel, resumen, novedades, merkle y publicar on-chain"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/controllers/padron.controller.ts "src/padron/controllers/padron.controller.ts"
+      description '''
+        Expone `POST /elecciones/:idEleccion/padron/import` (máx. 5 MB), consulta de hojas hasheadas y publicación on-chain protegidos con `@AdminAuth()`.
+
+        ```ts
+        @AdminAuth()
+        @Controller('elecciones/:idEleccion/padron')
+        export class PadronController implements IPadronController {
+          @Post('import')
+          @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+          async importarPadron(/* ... */) { /* ... */ }
+        }
+        ```
+      '''
+    }
+
+    padronServiceTs = codeFile "padron.service.ts" {
+      technology "NestJS Service"
+      summary "Orquesta importación deduplicada, cálculo de hojas Keccak-256, Merkle tree y auditoría de fallos"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/padron.service.ts "src/padron/padron.service.ts"
+      description '''
+        Procesa filas CSV/Excel sin persistir DNI ni email en claro, delega construcción Merkle y audita fallos de integridad (VOTAR-370).
+
+        ```ts
+        async importarPadron(idEleccion: number, archivo: Express.Multer.File, auditContext?: PadronAuditContext, criterioHash: CriterioHashPadron = CriterioHashPadron.DNI) {
+          try {
+            return await this.ejecutarImportacion(idEleccion, archivo, auditContext, criterioHash);
+          } catch (error) {
+            if (auditContext && this.esFalloIntegridadPadron(error)) {
+              await this.auditLoggerService.logPadronCargaFallida({ /* ... */ });
+            }
+            throw error;
+          }
+        }
+        ```
+      '''
+    }
+
+    padronModuleTs -> padronControllerTs "Expone rutas bajo /elecciones/:idEleccion/padron"
+    padronControllerTs -> padronServiceTs "Delega importación, consultas y publicación Merkle"
+  }
+
+  extend votar.api.reportGenerator {
+    configSistemaServiceTs = codeFile "configuracion-sistema.service.ts" {
+      technology "NestJS Service"
+      summary "Administra logo institucional y plantillas configurables de Actas de Apertura y Cierre"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/configuracion-sistema/configuracion-sistema.service.ts "src/configuracion-sistema/configuracion-sistema.service.ts"
+      description '''
+        Mantiene el singleton `configuracion_sistema` (toggles de secciones y texto personalizado de actas) consumido por los reportes institucionales.
+
+        ```ts
+        async actualizarPlantillaActaApertura(dto: ActualizarPlantillaActaAperturaDto) {
+          const configuracion = await this.getOrCreate();
+          configuracion.actaAperturaPlantilla = { ...configuracion.actaAperturaPlantilla, ...dto };
+          const saved = await this.repository.save(configuracion);
+          return this.toResponse(saved);
+        }
+        ```
+      '''
+    }
+
+    participacionPublicServiceTs = codeFile "participacion-public.service.ts" {
+      technology "NestJS / AuditView + Snapshot DB"
+      summary "Consolida métricas de afluencia, fórmula transparente y serie temporal sin eth_getLogs"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/dashboard-publico/services/participacion-public.service.ts "src/dashboard-publico/services/participacion-public.service.ts"
+      description '''
+        Combina `AuditViewContract.getParticipationStats` con `participacion_snapshot` y desglose por categoría (VOTAR-433).
+
+        ```ts
+        const stats = await this.blockchainService.getParticipationStats(idEleccion);
+        const votosAfirmativos = Math.max(0, stats.totalVotes - stats.blankVotes - stats.nullVotes);
+        const totalSufragios = votosAfirmativos + stats.blankVotes + stats.nullVotes;
+        const porcentajeParticipacion = totalPadron > 0 ? Math.round((totalSufragios / totalPadron) * 1000) / 10 : 0;
+        const [serieTemporal, desglosePorCategoria] = await Promise.all([
+          this.buildSerieTemporal(idEleccion, horasVentana, eleccion.fechaFin),
+          this.buildDesglosePorCategoria(idEleccion, stats.blankVotes, stats.nullVotes),
+        ]);
+        ```
+      '''
+    }
+
+    escrutinioServiceTs = codeFile "escrutinio.service.ts" {
+      technology "NestJS / Cache TTL 3s"
+      summary "Construye y cachea el snapshot de escrutinio on-chain para dashboard y Acta de Cierre"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/escrutinio/services/escrutinio.service.ts "src/escrutinio/services/escrutinio.service.ts"
+      description '''
+        Agrega tallies desde `AuditViewContract` sobre candidatos oficializados, calcula huella (`buildFingerprint`) para push WebSocket y entrega datos al `ActaCierreService`.
+
+        ```ts
+        async refreshAndDetectChange(idEleccion: number) {
+          const previousFingerprint = this.cacheService.getFingerprint(idEleccion);
+          const snapshot = await this.buildSnapshot(idEleccion);
+          const nextFingerprint = this.cacheService.buildFingerprint(snapshot);
+          this.cacheService.set(idEleccion, snapshot);
+          return { changed: previousFingerprint !== nextFingerprint, snapshot };
+        }
+        ```
+      '''
+    }
+
+    configSistemaServiceTs -> escrutinioServiceTs "Provee configuración de actas y visibilidad junto a ActaAperturaService/ActaCierreService"
+    escrutinioServiceTs -> participacionPublicServiceTs "Comparten agregación on-chain de participación y tallies"
+  }
+
+  extend votar.api.auditLogger {
+    auditLoggerServiceTs = codeFile "audit-logger.service.ts" {
+      technology "Node Crypto SHA-256 / Advisory Lock"
+      summary "Bitácora append-only con hash-chaining serializado por pg_advisory_xact_lock y ofuscación de actor"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/audit/audit-logger.service.ts "src/audit/audit-logger.service.ts"
+      description '''
+        Serializa escrituras concurrentes en PostgreSQL con `pg_advisory_xact_lock`, enlaza `hashAnterior -> hashRegistro` (SHA-256) y ofusca operadores/IPs con salt.
+
+        ```ts
+        private async appendEntry(input: AppendAuditEntryInput): Promise<AuditLog> {
+          return this.auditLogRepository.manager.transaction(async (manager) => {
+            await this.acquireAuditChainLock(manager);
+            const anteriores = await manager.getRepository(AuditLog).find({ order: { idLog: 'DESC' }, take: 1 });
+            const hashAnterior = anteriores[0]?.hashRegistro || AUDIT_GENESIS_HASH;
+            const hashRegistro = createHash('sha256')
+              .update([hashAnterior, input.tipoEvento, input.idEleccion ?? '', actor, timestamp.toISOString(), input.descripcion, terminal ?? '', input.endpoint, JSON.stringify(datosAdicionales)].join('|'))
+              .digest('hex');
+            return manager.getRepository(AuditLog).save(/* ... */);
+          });
+        }
+        ```
+      '''
+    }
+
+    auditLogImmutabilityTs = codeFile "audit-log-immutability.subscriber.ts" {
+      technology "TypeORM EntitySubscriber"
+      summary "Bloquea UPDATE y DELETE en AuditLog a nivel ORM complementando triggers PostgreSQL (VOTAR-372)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/audit/subscribers/audit-log-immutability.subscriber.ts "src/audit/subscribers/audit-log-immutability.subscriber.ts"
+      description '''
+        Implementa defensa en profundidad rechazando cualquier mutación o borrado sobre la entidad `AuditLog`.
+
+        ```ts
+        @EventSubscriber()
+        export class AuditLogImmutabilitySubscriber implements EntitySubscriberInterface<AuditLog> {
+          listenTo(): typeof AuditLog { return AuditLog; }
+          beforeUpdate(): void { throw new Error(APPEND_ONLY_ERROR); }
+          beforeRemove(): void { throw new Error(APPEND_ONLY_ERROR); }
+        }
+        ```
+      '''
+    }
+
+    auditLogControllerTs = codeFile "audit-log.controller.ts" {
+      technology "NestJS Controller"
+      summary "Endpoint GET /audit-log protegido con @AdminAuth() y filtros por evento, rango y actor (VOTAR-371)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/audit/controllers/audit-log.controller.ts "src/audit/controllers/audit-log.controller.ts"
+      description '''
+        Expone consulta paginada y filtrada de la bitácora institucional para auditoría desde el Panel de Administración.
+
+        ```ts
+        @AdminAuth()
+        @Controller('audit-log')
+        export class AuditLogController {
+          @Get()
+          async consultarAuditLog(@Query() query: AuditLogSearchQueryDto): Promise<AuditLogListResponseDto> {
+            return this.auditLogQueryService.consultarAuditLog(query);
+          }
+        }
+        ```
+      '''
+    }
+
+    auditLoggerServiceTs -> auditLogImmutabilityTs "Garantiza escrituras estrictamente append-only"
+    auditLogControllerTs -> auditLoggerServiceTs "Consulta eventos registrados en la cadena"
+  }
+
+  extend votar.api.eleccionModule {
+    eleccionModuleTs = codeFile "eleccion.module.ts" {
+      technology "NestJS Module"
+      summary "Agrupa EleccionesController, ciclo de vida, pausa, actas, listas y candidatos"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/eleccion.module.ts "src/eleccion/eleccion.module.ts"
+      description '''
+        Conecta entidades electorales, submódulos `ListaModule`, `CandidatoModule`, `ConfiguracionComicioModule`, schedulers y gateway WebSocket.
+
+        ```ts
+        @Module({
+          imports: [
+            TypeOrmModule.forFeature([Eleccion, ConfiguracionComicio, Boleta, Categoria, PadronElectoral, MerkleTree, ParticipacionSnapshot, SolicitudPausa, ConfirmacionPausa, AutoridadElectoral]),
+            ListaModule, CandidatoModule, ConfiguracionComicioModule, ConfiguracionSistemaModule, BlockchainModule, AuditModule,
+          ],
+          controllers: [EleccionesController],
+          providers: [EleccionesService, EleccionGateway, ElectionStateService, AperturaComicioService, CierreComicioService, PausaComicioService, ArchivarComicioService],
+        })
+        export class EleccionesModule {}
+        ```
+      '''
+    }
+
+    eleccionControllerTs = codeFile "eleccion.controller.ts" {
+      technology "NestJS Controller"
+      summary "API REST /elecciones: CRUD borrador, abrir, cerrar, pausar/reanudar (@PauserAuth), archivar y actas"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/controllers/eleccion.controller.ts "src/eleccion/controllers/eleccion.controller.ts"
+      description '''
+        Expone la interfaz de administración de comicios protegida por `@AdminAuth()` y `@PauserAuth()` en operaciones de contención.
+
+        ```ts
+        @AdminAuth()
+        @Controller('elecciones')
+        export class EleccionesController implements IEleccionController {
+          @Get() async listarElecciones(@Query('estado') estado?: EleccionEstado) { /* ... */ }
+          @Get(':idEleccion/acta-apertura') async generarActaApertura(/* ... */) { /* ... */ }
+          // ... POST crear, abrir, cerrar, pausar, reanudar, archivar
+        }
+        ```
+      '''
+    }
+
+    eleccionServiceTs = codeFile "eleccion.service.ts" {
+      technology "NestJS Service / TypeORM"
+      summary "Alta transaccional en BORRADOR sin tocar blockchain y soft-delete preservando AuditLog (VOTAR-486)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/services/eleccion.service.ts "src/eleccion/services/eleccion.service.ts"
+      description '''
+        Valida fechas futuras y métodos de autenticación antes de `crearCompleta`; usa `softRemove` para no disparar `ON DELETE SET NULL` sobre `audit_log`.
+
+        ```ts
+        async crearEleccion(dto: CrearEleccionDto): Promise<EleccionResponseDto> {
+          this.validarFechas(dto);
+          this.configuracionComicioService.assertMetodosAutenticacionValidos(dto.metodosAutenticacion);
+          const result = await this.eleccionRepository.crearCompleta(dto);
+          return mapEleccionToResponseDto(result.eleccion, result.categorias, result.metodosAutenticacion);
+        }
+        ```
+      '''
+    }
+
+    oficializacionServiceTs = codeFile "oficializacion.service.ts" {
+      technology "NestJS / TypeORM / BlockchainService"
+      summary "Valida padrón, categorías y reglas mínimas, asigna list_id y despliega contratos via Factory"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/lista/services/oficializacion.service.ts "src/eleccion/lista/services/oficializacion.service.ts"
+      description '''
+        Publica la boleta en transacción ACID (`CONFIGURADA`) y ejecuta `desplegarStackOnChainBestEffort` (permitiendo reintento idempotente con `reintentarDespliegueOnChain`).
+
+        ```ts
+        boleta.estado = EstadoBoleta.PUBLICADA;
+        await manager.save(Boleta, boleta);
+        eleccion.estado = EleccionEstado.CONFIGURADA;
+        await manager.save(Eleccion, eleccion);
+        // Post-commit:
+        const onChainDesplegado = await this.desplegarStackOnChainBestEffort(idEleccion);
+        return { ...result, onChainDesplegado };
+        ```
+      '''
+    }
+
+    eleccionModuleTs -> eleccionControllerTs "Registra endpoints bajo /elecciones"
+    eleccionControllerTs -> eleccionServiceTs "Orquesta CRUD y soft-delete de comicios"
+    eleccionControllerTs -> oficializacionServiceTs "Delega oficialización y reintento on-chain"
+  }
+}
+
+views 'Nivel 4 — Código / API Backend' {
+  view api_apiRouter_code of votar.api.apiRouter {
+    title "Controlador de Rutas API"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_jwtValidator_code of votar.api.jwtValidator {
+    title "Validador JWT y OIDC"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_googleOidcService_code of votar.api.googleOidcService {
+    title "Google OIDC Service (VOTAR-523)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_rulesEngine_code of votar.api.rulesEngine {
+    title "Motor de Reglas Electorales"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_archivarComicioService_code of votar.api.archivarComicioService {
+    title "Archivado de Comicios (VOTAR-322)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_pausaComicioService_code of votar.api.pausaComicioService {
+    title "Pausa y Reanudación de Emergencia (VOTAR-347)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_actaAperturaService_code of votar.api.actaAperturaService {
+    title "Compilador Acta de Apertura (VOTAR-374)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_actaCierreService_code of votar.api.actaCierreService {
+    title "Compilador Acta de Cierre (VOTAR-375)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_lifecycleManager_code of votar.api.lifecycleManager {
+    title "Gestor de Ciclo de Vida Electoral"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_padronModule_code of votar.api.padronModule {
+    title "Módulo Padrón (NestJS)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_reportGenerator_code of votar.api.reportGenerator {
+    title "Generador de Reportes Institucionales"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_auditLogger_code of votar.api.auditLogger {
+    title "Registro de Auditoría (Audit Log)"
+    include *
+    autoLayout TopBottom
+  }
+
+  view api_eleccionModule_code of votar.api.eleccionModule {
+    title "Módulo Elección (NestJS)"
+    include *
+    autoLayout TopBottom
+  }
+}

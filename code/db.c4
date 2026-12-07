@@ -1,0 +1,406 @@
+model {
+  extend votar.db.electionSchema {
+    eleccionEntityTs = codeFile "eleccion.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla eleccion: ciclo de vida, ventana UTC, pausa ortogonal, soft delete y snapshot de apertura"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/entities/eleccion.entity.ts "src/eleccion/entities/eleccion.entity.ts"
+      description '''
+        Persiste el estado (`BORRADOR -> CONFIGURADA -> ABIERTA -> CERRADA -> ESCRUTADA -> ARCHIVADA`), el eje ortogonal `pausada`, `@DeleteDateColumn` para preservar `audit_log` (VOTAR-486) y el snapshot de apertura para el Acta.
+
+        ```ts
+        @Entity('eleccion')
+        export class Eleccion {
+          @PrimaryGeneratedColumn({ name: 'id_eleccion' }) idEleccion!: number;
+          @Column({ name: 'estado', type: 'enum', enum: EleccionEstado, default: EleccionEstado.BORRADOR }) estado!: EleccionEstado;
+          @Column({ name: 'tipo_votacion', type: 'enum', enum: TipoVotacion }) tipoVotacion!: TipoVotacion;
+          @Column({ name: 'pausada', type: 'boolean', default: false }) pausada!: boolean;
+          @DeleteDateColumn({ name: 'fecha_eliminacion', type: 'timestamptz', nullable: true }) fechaEliminacion!: Date | null;
+          @OneToOne(() => ConfiguracionComicio, (config) => config.eleccion) configuracionComicio?: ConfiguracionComicio;
+        }
+        ```
+      '''
+    }
+
+    configuracionComicioEntityTs = codeFile "configuracion-comicio.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla configuracion_comicio: métodos auth, política de revoto, visibilidad dashboard y popup BUD"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/configuracion-comicio/entities/configuracion-comicio.entity.ts "src/eleccion/configuracion-comicio/entities/configuracion-comicio.entity.ts"
+      description '''
+        Almacena la configuración electoral 1:1 con `eleccion` (array `metodos_autenticacion`, `max_votos_por_votante`, `min_intervalo_segundos`, flags de visibilidad y popup de advertencia).
+
+        ```ts
+        @Entity('configuracion_comicio')
+        export class ConfiguracionComicio {
+          @Column({ name: 'id_eleccion', type: 'int', unique: true }) idEleccion: number;
+          @Column({ name: 'metodos_autenticacion', type: 'enum', enum: MetodoAutenticacion, array: true }) metodosAutenticacion: MetodoAutenticacion[];
+          @Column({ name: 'politica_revoto', type: 'enum', enum: PoliticaRevoto, default: PoliticaRevoto.DISABLED }) politicaRevoto: PoliticaRevoto;
+          @Column({ name: 'max_votos_por_votante', type: 'int', default: 1 }) maxVotosPorVotante: number;
+          @Column({ name: 'min_intervalo_segundos', type: 'int', default: 0 }) minIntervaloSegundos: number;
+          @Column({ name: 'popup_alerta_habilitado', type: 'boolean', default: false }) popupAlertaHabilitado: boolean;
+        }
+        ```
+      '''
+    }
+
+    contratoBlockchainEntityTs = codeFile "contrato-blockchain.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla contrato_blockchain: direcciones, ABI jsonb y red de contratos maestros (VOTAR-337)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/entities/contrato-blockchain.entity.ts "src/blockchain/entities/contrato-blockchain.entity.ts"
+      description '''
+        Registra las direcciones e interfaces de `ElectionFactory` y `MerkleRootStore` por red para resolución dinámica sin hardcoding.
+
+        ```ts
+        @Entity('contrato_blockchain')
+        @Index(['tipo', 'red'], { unique: true })
+        export class ContratoBlockchain {
+          @PrimaryGeneratedColumn({ name: 'id_contrato' }) idContrato: number;
+          @Column({ name: 'tipo', type: 'enum', enum: TipoContratoBlockchain }) tipo: TipoContratoBlockchain;
+          @Column({ name: 'direccion_contrato', type: 'varchar', length: 42, unique: true }) direccionContrato: string;
+          @Column({ name: 'abi', type: 'jsonb' }) abi: unknown[];
+          @Column({ name: 'merkle_root_store_address', type: 'varchar', length: 42, nullable: true }) merkleRootStoreAddress: string | null;
+        }
+        ```
+      '''
+    }
+
+    postgresqlConf = codeFile "postgresql.conf" {
+      technology "PostgreSQL 16 Hardening (VOTAR-498)"
+      summary "Configuración TLS obligatoria (ssl=on, TLSv1.2+), scram-sha-256 y auditoría de conexiones"
+      link https://github.com/PFISI-Votar/back/blob/dev/deploy/postgres/postgresql.conf "deploy/postgres/postgresql.conf"
+      description '''
+        Endurece el motor PostgreSQL 16 con canal cifrado obligatorio y almacenamiento de credenciales `scram-sha-256`.
+
+        ```ini
+        ssl = on
+        ssl_cert_file = '/etc/postgresql/certs/server.crt'
+        ssl_key_file = '/etc/postgresql/certs/server.key'
+        ssl_ca_file = '/etc/postgresql/certs/ca.crt'
+        ssl_min_protocol_version = 'TLSv1.2'
+        password_encryption = 'scram-sha-256'
+        log_connections = on
+        log_disconnections = on
+        ```
+      '''
+    }
+
+    eleccionEntityTs -> configuracionComicioEntityTs "Relación 1:1 con configuración electoral y de visibilidad"
+    eleccionEntityTs -> contratoBlockchainEntityTs "Referencia red y contratos maestros desplegados"
+  }
+
+  extend votar.db.candidateSchema {
+    boletaEntityTs = codeFile "boleta.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla boleta: agrupación 1:1 por elección con estado BORRADOR/PUBLICADA"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/lista/entities/boleta.entity.ts "src/eleccion/lista/entities/boleta.entity.ts"
+      description '''
+        Representa la Boleta Única Digital del comicio y vincula categorías y listas electorales.
+
+        ```ts
+        @Entity('boleta')
+        export class Boleta {
+          @PrimaryGeneratedColumn({ name: 'id_boleta' }) idBoleta: number;
+          @Column({ name: 'id_eleccion', type: 'int', unique: true }) idEleccion: number;
+          @Column({ name: 'estado', type: 'enum', enum: EstadoBoleta, default: EstadoBoleta.BORRADOR }) estado: EstadoBoleta;
+          @OneToMany(() => Categoria, (categoria) => categoria.boleta) categorias: Categoria[];
+          @OneToMany(() => Lista, (lista) => lista.boleta) listas: Lista[];
+        }
+        ```
+      '''
+    }
+
+    categoriaEntityTs = codeFile "categoria.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla categoria: cargos electivos con cantidad_cargos y minimo_postulantes"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/lista/entities/categoria.entity.ts "src/eleccion/lista/entities/categoria.entity.ts"
+      description '''
+        Define cada categoría o rol postulable en la boleta y sus cotas mínimas de validación.
+
+        ```ts
+        @Entity('categoria')
+        export class Categoria {
+          @PrimaryGeneratedColumn({ name: 'id_categoria' }) idCategoria: number;
+          @Column({ name: 'id_boleta', type: 'int' }) idBoleta: number;
+          @Column({ name: 'nombre', type: 'varchar' }) nombre: string;
+          @Column({ name: 'cantidad_cargos', type: 'int', default: 1 }) cantidadCargos: number;
+          @Column({ name: 'minimo_postulantes', type: 'int', default: 0 }) minimoPostulantes: number;
+        }
+        ```
+      '''
+    }
+
+    listaEntityTs = codeFile "lista.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla lista: agrupaciones políticas con logo, color, estado y list_id post-oficialización"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/lista/entities/lista.entity.ts "src/eleccion/lista/entities/lista.entity.ts"
+      description '''
+        Asigna el identificador determinístico `list_id` cuando el comicio se oficializa (US-318).
+
+        ```ts
+        @Entity('lista')
+        export class Lista {
+          @PrimaryGeneratedColumn({ name: 'id_lista' }) idLista: number;
+          @Column({ name: 'nombre', type: 'varchar' }) nombre: string;
+          @Column({ name: 'sigla', type: 'varchar' }) sigla: string;
+          @Column({ name: 'estado', type: 'enum', enum: EstadoLista, default: EstadoLista.BORRADOR }) estado: EstadoLista;
+          @Column({ name: 'list_id', type: 'int', nullable: true }) listId: number | null;
+          @OneToMany(() => Candidato, (candidato) => candidato.lista) candidatos: Candidato[];
+        }
+        ```
+      '''
+    }
+
+    candidatoEntityTs = codeFile "candidato.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla candidato: postulantes por lista y categoría con foto_url y datos_adicionales jsonb"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/candidato/entities/candidato.entity.ts "src/eleccion/candidato/entities/candidato.entity.ts"
+      description '''
+        Almacena los postulantes enlazados a `lista` y `categoria`, junto con los atributos dinámicos en `jsonb`.
+
+        ```ts
+        @Entity('candidato')
+        export class Candidato {
+          @PrimaryGeneratedColumn({ name: 'id_candidato' }) idCandidato: number;
+          @Column({ name: 'id_lista', type: 'int' }) idLista: number;
+          @Column({ name: 'id_categoria', type: 'int' }) idCategoria: number;
+          @Column({ name: 'foto_url', type: 'varchar', nullable: true }) fotoUrl: string | null;
+          @Column({ name: 'datos_adicionales', type: 'jsonb' }) datosAdicionales: Record<string, unknown>;
+        }
+        ```
+      '''
+    }
+
+    campoDatosCandidatoEntityTs = codeFile "campo-datos-candidato.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla campo_datos_candidato: metadatos de validación (tipo, regex, longitudes y cotas)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/candidato/entities/campo-datos-candidato.entity.ts "src/eleccion/candidato/entities/campo-datos-candidato.entity.ts"
+      description '''
+        Modela la definición normalizada de cada campo dinámico por comicio (clave, tipo, obligatoriedad y validadores).
+
+        ```ts
+        @Entity('campo_datos_candidato')
+        export class CampoDatosCandidato {
+          @PrimaryGeneratedColumn({ name: 'id_campo' }) idCampo: number;
+          @Column({ name: 'clave', type: 'varchar', length: 50 }) clave: string;
+          @Column({ name: 'tipo', type: 'enum', enum: TipoCampoCandidatoEnum }) tipo: TipoCampoCandidatoEnum;
+          @Column({ name: 'obligatorio', type: 'boolean', default: true }) obligatorio: boolean;
+          @Column({ name: 'pattern', type: 'varchar', length: 500, nullable: true }) pattern: string | null;
+        }
+        ```
+      '''
+    }
+
+    boletaEntityTs -> categoriaEntityTs "Contiene 1:N categorías electorales"
+    boletaEntityTs -> listaEntityTs "Contiene 1:N listas participantes"
+    listaEntityTs -> candidatoEntityTs "Agrupa 1:N candidatos"
+    candidatoEntityTs -> campoDatosCandidatoEntityTs "datos_adicionales respeta el esquema de campos"
+  }
+
+  extend votar.db.voterSchema {
+    padronElectoralEntityTs = codeFile "padron-electoral.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla padron_electoral: metadata 1:1 por elección, criterio_hash y novedades sin PII"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/entities/padron-electoral.entity.ts "src/padron/entities/padron-electoral.entity.ts"
+      description '''
+        Persiste totales, `criterio_hash` (`DNI | EMAIL | DNI_Y_EMAIL`), `hash_padron` y `novedades` jsonb sin datos personales (Ley 25.326).
+
+        ```ts
+        @Entity('padron_electoral')
+        export class PadronElectoral {
+          @PrimaryGeneratedColumn({ name: 'id_padron' }) idPadron: number;
+          @Column({ name: 'total_votantes_habilitados', type: 'int' }) totalVotantesHabilitados: number;
+          @Column({ name: 'hash_padron', type: 'varchar', length: 64 }) hashPadron: string;
+          @Column({ name: 'criterio_hash', type: 'enum', enum: CriterioHashPadron, default: CriterioHashPadron.DNI }) criterioHash: CriterioHashPadron;
+          @OneToMany(() => PadronVotante, (votante) => votante.padron, { cascade: true }) votantes: PadronVotante[];
+          @OneToOne(() => MerkleTree, (merkleTree) => merkleTree.padron, { cascade: true }) merkleTree: MerkleTree;
+        }
+        ```
+      '''
+    }
+
+    padronVotanteEntityTs = codeFile "padron-votante.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla padron_votante: almacena exclusivamente indice_hoja y hash_hoja Keccak-256"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/entities/padron-votante.entity.ts "src/padron/entities/padron-votante.entity.ts"
+      description '''
+        Garantiza desvinculación estructural (US-330): ninguna columna contiene DNI, correo ni nombre en texto plano.
+
+        ```ts
+        @Entity('padron_votante')
+        @Unique(['padron', 'hashHoja'])
+        export class PadronVotante {
+          @PrimaryGeneratedColumn('uuid', { name: 'id_padron_votante' }) idPadronVotante: string;
+          @Column({ name: 'indice_hoja', type: 'int' }) indiceHoja: number;
+          @Index() @Column({ name: 'hash_hoja', type: 'varchar', length: 64 }) hashHoja: string;
+        }
+        ```
+      '''
+    }
+
+    merkleTreeEntityTs = codeFile "merkle-tree.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla merkle_tree: merkle_root, tree_dump jsonb y evidencia de publicación on-chain"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/entities/merkle-tree.entity.ts "src/padron/entities/merkle-tree.entity.ts"
+      description '''
+        Persiste el dump serializado de `StandardMerkleTree` para reconstruir proofs on-demand junto con `tx_hash_publicacion` y bloque en Sepolia.
+
+        ```ts
+        @Entity('merkle_tree')
+        export class MerkleTree {
+          @PrimaryGeneratedColumn({ name: 'id_merkle_tree' }) idMerkleTree: number;
+          @Column({ name: 'merkle_root', type: 'varchar', length: 66 }) merkleRoot: string;
+          @Column({ name: 'estado', type: 'enum', enum: MerkleTreeEstado, default: MerkleTreeEstado.GENERADO }) estado: MerkleTreeEstado;
+          @Column({ name: 'tree_dump', type: 'jsonb' }) treeDump: MerkleTreeDump;
+          @Column({ name: 'tx_hash_publicacion', type: 'varchar', length: 66, nullable: true }) txHashPublicacion: string | null;
+        }
+        ```
+      '''
+    }
+
+    padronElectoralEntityTs -> padronVotanteEntityTs "Contiene 1:N hojas hash_hoja"
+    padronElectoralEntityTs -> merkleTreeEntityTs "Asociación 1:1 con árbol Merkle y tx de publicación"
+  }
+
+  extend votar.db.auditLogSchema {
+    auditLogEntityTs = codeFile "audit-log.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL append-only)"
+      summary "Tabla audit_log: actor ofuscado, terminal hash nullable, hash_registro y hash_anterior"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/audit/entities/audit-log.entity.ts "src/audit/entities/audit-log.entity.ts"
+      description '''
+        Registra eventos críticos institucionales; `ip_origen` es nullable para omitirse en `VOTO_EMITIDO` (VOTAR-379).
+
+        ```ts
+        @Entity('audit_log')
+        export class AuditLog {
+          @PrimaryGeneratedColumn({ name: 'id_log' }) idLog: number;
+          @Column({ name: 'tipo_evento', type: 'enum', enum: TipoEventoAudit }) tipoEvento: TipoEventoAudit;
+          @Column({ name: 'actor', type: 'varchar' }) actor: string;
+          @Column({ name: 'hash_registro', type: 'varchar', nullable: true }) hashRegistro: string | null;
+          @Column({ name: 'hash_anterior', type: 'varchar', nullable: true }) hashAnterior: string | null;
+          @Column({ name: 'ip_origen', type: 'varchar', nullable: true }) ipOrigen: string | null;
+        }
+        ```
+      '''
+    }
+
+    auditHashChainingMigrationTs = codeFile "1782810000000-AuditLogHashChaining.ts" {
+      technology "TypeORM Migration"
+      summary "Agrega hash_anterior en audit_log para encadenamiento secuencial SHA-256 (VOTAR-370)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/database/migrations/1782810000000-AuditLogHashChaining.ts "src/database/migrations/1782810000000-AuditLogHashChaining.ts"
+      description '''
+        Introduce la columna `hash_anterior` para vincular criptográficamente cada entrada con la anterior.
+
+        ```ts
+        public async up(queryRunner: QueryRunner): Promise<void> {
+          await queryRunner.query(
+            `ALTER TABLE "audit_log" ADD "hash_anterior" character varying`,
+          );
+        }
+        ```
+      '''
+    }
+
+    auditImmutabilityMigrationTs = codeFile "1782900000000-AuditLogImmutability.ts" {
+      technology "PostgreSQL PL/pgSQL Triggers"
+      summary "Triggers BEFORE UPDATE/DELETE/TRUNCATE que hacen audit_log inmutable en BD (VOTAR-372)"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/database/migrations/1782900000000-AuditLogImmutability.ts "src/database/migrations/1782900000000-AuditLogImmutability.ts"
+      description '''
+        Bloquea físicamente cualquier modificación o truncado sobre `audit_log` mediante la función trigger `prevent_audit_log_mutation()`.
+
+        ```sql
+        CREATE OR REPLACE FUNCTION prevent_audit_log_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          RAISE EXCEPTION 'VOTAR-372: audit_log es append-only; operación % prohibida', TG_OP
+            USING ERRCODE = 'integrity_constraint_violation';
+        END;
+        $$;
+        CREATE TRIGGER audit_log_prevent_update BEFORE UPDATE ON audit_log FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
+        CREATE TRIGGER audit_log_prevent_delete BEFORE DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
+        CREATE TRIGGER audit_log_prevent_truncate BEFORE TRUNCATE ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION prevent_audit_log_mutation();
+        ```
+      '''
+    }
+
+    auditHashChainingMigrationTs -> auditLogEntityTs "Agrega columna hash_anterior"
+    auditImmutabilityMigrationTs -> auditLogEntityTs "Protege registros de UPDATE/DELETE/TRUNCATE"
+  }
+
+  extend votar.db.transaccionBlockchainSchema {
+    transaccionBlockchainEntityTs = codeFile "transaccion-blockchain.entity.ts" {
+      technology "TypeORM Entity (PostgreSQL)"
+      summary "Tabla transaccion_blockchain: PK hash_transaccion, bloque, evento y descripción sin FK a votante"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/entities/transaccion-blockchain.entity.ts "src/blockchain/entities/transaccion-blockchain.entity.ts"
+      description '''
+        Índice append-only de actividad pública on-chain indexado por `(id_eleccion, numero_bloque, log_index)` (VOTAR-373).
+
+        ```ts
+        @Entity('transaccion_blockchain')
+        @Index(['idEleccion', 'numeroBloque', 'logIndex'])
+        export class TransaccionBlockchain {
+          @PrimaryColumn({ name: 'hash_transaccion', type: 'varchar', length: 66 }) hashTransaccion: string;
+          @Column({ name: 'id_eleccion', type: 'int' }) idEleccion: number;
+          @Column({ name: 'numero_bloque', type: 'int' }) numeroBloque: number;
+          @Column({ name: 'marca_tiempo', type: 'timestamptz' }) marcaTiempo: Date;
+          @Column({ name: 'contrato_etiqueta', type: 'varchar', length: 64 }) contratoEtiqueta: string;
+          @Column({ name: 'nombre_evento', type: 'varchar', length: 256 }) nombreEvento: string;
+        }
+        ```
+      '''
+    }
+
+    addTransaccionMigrationTs = codeFile "1785700000000-AddTransaccionBlockchain.ts" {
+      technology "TypeORM Migration"
+      summary "Crea tabla e índice cronológico de transacciones on-chain sin FK de identidad"
+      link https://github.com/PFISI-Votar/back/blob/dev/src/database/migrations/1785700000000-AddTransaccionBlockchain.ts "src/database/migrations/1785700000000-AddTransaccionBlockchain.ts"
+      description '''
+        Define el DDL de `transaccion_blockchain` con PK por `hash_transaccion` e índice compuesto para consultas ordenadas.
+
+        ```sql
+        CREATE TABLE "transaccion_blockchain" (
+          "hash_transaccion" character varying(66) NOT NULL,
+          "id_eleccion" integer NOT NULL,
+          "numero_bloque" integer NOT NULL,
+          "marca_tiempo" TIMESTAMP WITH TIME ZONE NOT NULL,
+          CONSTRAINT "PK_transaccion_blockchain" PRIMARY KEY ("hash_transaccion")
+        );
+        CREATE INDEX "IDX_transaccion_blockchain_eleccion_bloque"
+          ON "transaccion_blockchain" ("id_eleccion", "numero_bloque", "log_index");
+        ```
+      '''
+    }
+
+    addTransaccionMigrationTs -> transaccionBlockchainEntityTs "Crea tabla e índice cronológico"
+  }
+}
+
+views 'Nivel 4 — Código / Base de Datos' {
+  view db_electionSchema_code of votar.db.electionSchema {
+    title "Esquema de Comicios"
+    include *
+    autoLayout TopBottom
+  }
+
+  view db_candidateSchema_code of votar.db.candidateSchema {
+    title "Esquema de Categorías y Listas"
+    include *
+    autoLayout TopBottom
+  }
+
+  view db_voterSchema_code of votar.db.voterSchema {
+    title "Esquema de Padrón"
+    include *
+    autoLayout TopBottom
+  }
+
+  view db_auditLogSchema_code of votar.db.auditLogSchema {
+    title "Esquema de Audit Log"
+    include *
+    autoLayout TopBottom
+  }
+
+  view db_transaccionBlockchainSchema_code of votar.db.transaccionBlockchainSchema {
+    title "Esquema Transacciones On-Chain (VOTAR-373)"
+    include *
+    autoLayout TopBottom
+  }
+}

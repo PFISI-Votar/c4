@@ -1,0 +1,717 @@
+model {
+  extend votar.bud.auth {
+    budLoginScreenTsx = codeFile "bud-login-screen.tsx" {
+      technology "React / TypeScript"
+      summary "Pantalla de ingreso del votante con Autogestión UTN o Google OIDC"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/bud-login-screen.tsx "src/features/voto/components/bud-login-screen.tsx"
+      description '''
+        Renderiza el login institucional (legajo + clave) y/o el botón **Continuar con Google** según `metodos_autenticacion` del comicio.
+
+        ```tsx
+        const handleGoogleLogin = () => {
+          setIsLoading(true)
+          setErrorMessage(null)
+          startGoogleVoterLogin(idEleccion)
+        }
+
+        const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+          event.preventDefault()
+          const nick = legajo.trim()
+          if (!nick || !clave) {
+            setErrorMessage('Ingresá tu legajo y clave institucional.')
+            return
+          }
+          const response = await loginVotante({ nick, password: clave, idEleccion })
+          onAuthenticated(response.user)
+        }
+        ```
+      '''
+    }
+
+    votanteAuthApiTs = codeFile "votante-auth-api.ts" {
+      technology "TypeScript / Axios"
+      summary "Cliente REST de autenticación de votantes y redirect Google OIDC"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/services/votante-auth-api.ts "src/features/voto/services/votante-auth-api.ts"
+      description '''
+        Invoca `/auth/votante/login`, `/auth/votante/me`, `/auth/votante/logout` e inicia el redirect same-origin a `/auth/votante/google?idEleccion=...`.
+
+        ```ts
+        export const loginVotante = async (
+          input: VotanteLoginInput
+        ): Promise<VotanteAuthResponse> => {
+          const { data } = await votanteApiClient.post<VotanteAuthResponse>(
+            '/auth/votante/login',
+            input
+          )
+          return data
+        }
+
+        export const startGoogleVoterLogin = (idEleccion: number): void => {
+          const apiBase = (import.meta.env.VITE_API_URL || '').replace(/\\\/$/, '')
+          const url = new URL(`${apiBase}/auth/votante/google`, window.location.origin)
+          url.searchParams.set('idEleccion', String(idEleccion))
+          window.location.assign(url.toString())
+        }
+        ```
+      '''
+    }
+
+    votanteSessionTs = codeFile "votante-session.ts" {
+      technology "TypeScript"
+      summary "Valida que la cookie de sesión corresponda al rol VOTER y al comicio actual"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/services/votante-session.ts "src/features/voto/services/votante-session.ts"
+      description '''
+        Verifica `/auth/votante/me` al montar la BUD; si el usuario pertenece a otro comicio o no tiene rol votante, limpia la cookie.
+
+        ```ts
+        export const ensureVotanteSession = async (
+          idEleccion: number
+        ): Promise<VotanteAuthUser | null> => {
+          try {
+            const user = await getVotanteSession()
+            if (user.role !== VOTER_ROLE || user.idEleccion !== idEleccion) {
+              await logoutVotante()
+              return null
+            }
+            return user
+          } catch {
+            return null
+          }
+        }
+        ```
+      '''
+    }
+
+    votanteApiClientTs = codeFile "votante-api-client.ts" {
+      technology "Axios"
+      summary "Instancia HTTP aislada para votantes con withCredentials: true"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/lib/votante-api-client.ts "src/lib/votante-api-client.ts"
+      description '''
+        Cliente Axios exclusivo para las llamadas autenticadas del votante, enviando automáticamente la cookie `HttpOnly` `votar_voter_access_token`.
+
+        ```ts
+        export const votanteApiClient = axios.create({
+          baseURL: import.meta.env.VITE_API_URL || '',
+          withCredentials: true,
+          timeout: VOTANTE_API_TIMEOUT_MS,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        })
+        ```
+      '''
+    }
+
+    budLoginScreenTsx -> votanteAuthApiTs "Dispara loginVotante o startGoogleVoterLogin"
+    votanteSessionTs -> votanteAuthApiTs "Consulta /auth/votante/me y cierra sesión si difiere el comicio"
+    votanteAuthApiTs -> votanteApiClientTs "Envía requests con cookie HttpOnly SameSite=Strict"
+  }
+
+  extend votar.bud.ballot {
+    budVotingWizardTsx = codeFile "bud-voting-wizard.tsx" {
+      technology "React / TypeScript"
+      summary "Wizard multipaso de selección, verificación de identidad, firma y envío del voto"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/bud-voting-wizard.tsx "src/features/voto/components/bud-voting-wizard.tsx"
+      description '''
+        Orquesta la selección de boletas/candidatos, validación de pausa (`EnforcedPause`), conciliación de identidad (`hasVoted`/`isNullifierUsed`) y transmisión vía relayer.
+
+        ```tsx
+        const transmitVote = async (
+          signed: SignedVotePayload,
+          validatorSig: Hex | null = validatorSignature
+        ) => {
+          if (!validatorSig) { /* error: falta firma institucional VOTAR-377 */ return }
+          if (pausada) {
+            const mapped = getMessageForRevert('EnforcedPause')
+            // corta antes de gastar gas si el comicio está pausado
+            return
+          }
+          const leaf = merkleProofData.hashHoja as Hex
+          const leafAlreadyVoted = await leerHasVoted(boleta.idEleccion, leaf, ballotAddress)
+          if (leafAlreadyVoted && !(await leerIsNullifierUsed(boleta.idEleccion, nullifier, ballotAddress))) {
+            await finalizeSuccessfulCast({ /* reconcilia consumo sin re-emitir */ })
+            return
+          }
+          // ... transmite signed + validatorSignature al relayer
+        }
+        ```
+      '''
+    }
+
+    budPopupAlertaDialogTsx = codeFile "bud-popup-alerta-dialog.tsx" {
+      technology "React / AlertDialog"
+      summary "Diálogo de advertencia previo al wizard configurado por la autoridad (VOTAR-524)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/bud-popup-alerta-dialog.tsx "src/features/voto/components/bud-popup-alerta-dialog.tsx"
+      description '''
+        Muestra el aviso obligatorio antes de comenzar la votación, renderizando título y descripción como texto plano seguro.
+
+        ```tsx
+        export const BudPopupAlertaDialog = ({ popupAlerta }: BudPopupAlertaDialogProps) => {
+          const [open, setOpen] = useState(true)
+          if (!popupAlerta) return null
+
+          return (
+            <AlertDialog open={open} onOpenChange={setOpen}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle className='uppercase'>{popupAlerta.titulo}</AlertDialogTitle>
+                  <AlertDialogDescription className='whitespace-pre-line'>
+                    {popupAlerta.descripcion}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogAction>OK</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )
+        }
+        ```
+      '''
+    }
+
+    wizardSelectionTs = codeFile "wizard-selection.ts" {
+      technology "TypeScript"
+      summary "Normaliza la selección del wizard (lista, candidatos, blanco o nulo) a SelectionPayload"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/utils/wizard-selection.ts "src/features/voto/utils/wizard-selection.ts"
+      description '''
+        Transforma el estado visual de selección en un `SelectionPayload` determinístico para calcular `selectionHash` y `candidateIds[]`.
+
+        ```ts
+        export const buildWizardSelectionPayload = (
+          input: WizardSelectionInput
+        ): SelectionPayload => {
+          if (input.specialVote === 'blank') return { votoEnBlanco: true, selecciones: [] }
+          if (input.specialVote === 'null') return { votoNulo: true, selecciones: [] }
+          if (areAllRolesBlank(input.candidateSelections, input.roles, input.candidates)) {
+            return { votoEnBlanco: true, selecciones: [] }
+          }
+          const explicit = buildSeleccionesFromCandidates(input.candidateSelections, input.roles)
+          if (explicit.length > 0) return { selecciones: explicit }
+          if (input.selectedListId) {
+            return { selecciones: buildSeleccionesForList(input.selectedListId, input.roles, input.candidates) }
+          }
+          return { selecciones: [] }
+        }
+        ```
+      '''
+    }
+
+    budVotingWizardTsx -> budPopupAlertaDialogTsx "Muestra alerta inicial si está habilitada"
+    budVotingWizardTsx -> wizardSelectionTs "Convierte selección de UI a SelectionPayload canónico"
+  }
+
+  extend votar.bud.selection {
+    boletaUnicaDigitalPageTsx = codeFile "boleta-unica-digital-page.tsx" {
+      technology "React / TanStack Query"
+      summary "Contenedor principal de la BUD: WebCrypto guard, sesión, boleta oficializada y wallet efímera"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/boleta-unica-digital-page.tsx "src/features/voto/components/boleta-unica-digital-page.tsx"
+      description '''
+        Coordina el ciclo completo de la página BUD: verifica soporte Web Crypto, carga `boleta-digital` y `configuracion-bud`, escucha pausas vía WebSocket y maneja recuperación fail-closed ante pérdida de semilla (`SeedDecryptionError`).
+
+        ```tsx
+        export const BoletaUnicaDigitalPage = (props: BoletaUnicaDigitalPageProps) => {
+          if (!isWebCryptoSupported()) {
+            return <CryptoUnsupportedScreen />
+          }
+          return (
+            <EphemeralWalletProvider>
+              <BoletaUnicaDigitalPageContent {...props} />
+            </EphemeralWalletProvider>
+          )
+        }
+        // En BoletaUnicaDigitalPageContent:
+        const boletaQuery = useQuery({
+          queryKey: ['boleta-digital', idEleccion],
+          queryFn: () => obtenerBoletaDigital(idEleccion),
+          enabled: Boolean(votanteSession) && !introVisible && sessionBootstrapComplete,
+        })
+        ```
+      '''
+    }
+
+    votoApiTs = codeFile "voto-api.ts" {
+      technology "TypeScript / Fetch & Axios"
+      summary "Endpoints BUD: boleta, config, proof, autorización relayer y cast anónimo (credentials: omit)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/api/voto-api.ts "src/features/voto/api/voto-api.ts"
+      description '''
+        Separa las llamadas autenticadas (`votanteApiClient`) de las anónimas (`fetch` con `credentials: 'omit'`) para garantizar desvinculación identidad-voto.
+
+        ```ts
+        export const solicitarAutorizacionRelayer = async (idEleccion: number) => {
+          const { data } = await votanteApiClient.post<{ relayToken: string; expiresAt: string }>(
+            `/elecciones/${idEleccion}/relayer/autorizacion`
+          )
+          return data
+        }
+
+        export const postRelayerCast = async (
+          idEleccion: number,
+          body: RelayCastBody,
+          fetchImpl: typeof fetch = fetch
+        ): Promise<{ txHash: Hex }> => {
+          const response = await fetchImpl(`${baseUrl}/elecciones/${idEleccion}/relayer/cast`, {
+            method: 'POST',
+            credentials: 'omit', // nunca envía cookie de sesión SSO
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+          // ... valida response.ok y retorna { txHash }
+        }
+        ```
+      '''
+    }
+
+    selectionHashTs = codeFile "selection-hash.ts" {
+      technology "viem / Keccak-256"
+      summary "Calcula el hash determinístico Keccak-256 de la selección para EIP-712"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/selection-hash.ts "src/features/voto/crypto/selection-hash.ts"
+      description '''
+        Ordena las selecciones por `(idCategoria, idCandidato)` y serializa el payload normalizado antes de aplicar `keccak256`.
+
+        ```ts
+        const normalizeSelecciones = (selecciones: SeleccionVoto[]): SeleccionVoto[] =>
+          selecciones
+            .slice()
+            .sort((a, b) => a.idCategoria - b.idCategoria || a.idCandidato - b.idCandidato)
+
+        export const computeSelectionHash = (payload: SelectionPayload): `0x${string}` => {
+          const normalized = buildSelectionPayload(payload)
+          return keccak256(toBytes(JSON.stringify(normalized)))
+        }
+        ```
+      '''
+    }
+
+    boletaUnicaDigitalPageTsx -> votoApiTs "Consulta boleta-digital, configuracion-bud y merkle-proof"
+    votoApiTs -> selectionHashTs "Envía selectionHash calculado al relayer sin revelar texto en claro al servidor"
+  }
+
+  extend votar.bud.cryptoEngine {
+    ephemeralWalletSeedTs = codeFile "ephemeral-wallet-seed.ts" {
+      technology "Web Crypto / @noble/secp256k1 / IndexedDB"
+      summary "Genera y cifra en reposo (AES-GCM) la semilla aleatoria por (idEleccion, jwtSub) para derivar clave secp256k1"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/ephemeral-wallet-seed.ts "src/features/voto/crypto/ephemeral-wallet-seed.ts"
+      description '''
+        Persiste una semilla aleatoria cifrada con una `CryptoKey` no extraíble en IndexedDB (VOTAR-496) y deriva la clave secp256k1 de forma determinística para soportar revotos `LAST_WINS`.
+
+        ```ts
+        export const getOrCreateElectionSeed = async (
+          idEleccion: number,
+          votanteScope: string
+        ): Promise<Uint8Array> => {
+          const key = storageKey(idEleccion, votanteScope)
+          const stored = globalThis.localStorage.getItem(key)
+          if (stored) {
+            const parsed = tryParseEncryptedSeed(stored)
+            if (parsed) return await decryptSeed(parsed, key)
+          }
+          const seed = new Uint8Array(SEED_BYTES)
+          globalThis.crypto.getRandomValues(seed)
+          const encrypted = await encryptSeed(seed, key)
+          globalThis.localStorage.setItem(key, JSON.stringify(encrypted))
+          return seed
+        }
+        ```
+      '''
+    }
+
+    ephemeralWalletTs = codeFile "ephemeral-wallet.ts" {
+      technology "@noble/secp256k1 / viem"
+      summary "Closure encapsulado que mantiene la clave privada efímera en RAM y la zeroiza tras firmar"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/ephemeral-wallet.ts "src/features/voto/crypto/ephemeral-wallet.ts"
+      description '''
+        Nunca expone la clave privada fuera del closure; tras firmar el payload EIP-712, sobrescribe el buffer con ceros (`zeroize`).
+
+        ```ts
+        export const createEphemeralWalletManager = (): EphemeralWalletManager => {
+          let privateKey: Uint8Array | null = null
+          let session: EphemeralWalletSession | null = null
+
+          const destroy = (): void => {
+            zeroize(privateKey)
+            privateKey = null
+            session = null
+          }
+
+          const initialize = async (idEleccion: number, votanteScope: string) => {
+            destroy()
+            const seed = await getOrCreateElectionSeed(idEleccion, votanteScope)
+            const nextPrivateKey = deriveEphemeralPrivateKey(seed, idEleccion)
+            zeroize(seed)
+            privateKey = nextPrivateKey
+            session = Object.freeze({ idEleccion, publicKeyHex: bytesToHex(getPublicKey(nextPrivateKey, true)), createdAt: Date.now() })
+            return session
+          }
+          // ...
+        }
+        ```
+      '''
+    }
+
+    voteSignerTs = codeFile "vote-signer.ts" {
+      technology "viem / EIP-712"
+      summary "Construye el dominio y mensaje EIP-712 Vote (v2 con candidateIds[]) y obtiene la firma"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/vote-signer.ts "src/features/voto/crypto/vote-signer.ts"
+      description '''
+        Calcula `hashTypedData` para el struct `Vote(uint256 electionId, bytes32 nullifier, bytes32 selectionHash, uint256[] candidateIds, uint256 timestamp)` y ensambla `SignedVotePayload`.
+
+        ```ts
+        export const hashVoteTypedData = (
+          electionId: number,
+          selectionHash: Hex,
+          nullifier: Hex,
+          candidateIds: readonly bigint[],
+          timestamp: number,
+          options?: Pick<SignVotePayloadOptions, 'chainId' | 'verifyingContract'>
+        ): Hex =>
+          hashTypedData({
+            domain: buildVoteTypedDataDomain(options?.verifyingContract ?? getBallotContractAddress(), options?.chainId ?? getChainId()),
+            types: VOTE_EIP712_TYPES,
+            primaryType: 'Vote',
+            message: buildVoteTypedDataMessage(electionId, selectionHash, nullifier, candidateIds, timestamp),
+          })
+        ```
+      '''
+    }
+
+    nullifierTs = codeFile "nullifier.ts" {
+      technology "js-sha3 / Keccak-256"
+      summary "Deriva en RAM el nulificador anónimo Keccak256(publicKey + ':' + idEleccion)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/nullifier.ts "src/features/voto/crypto/nullifier.ts"
+      description '''
+        Calcula el nullifier usando la clave pública de la billetera efímera (nunca `votanteHash` del padrón) para evitar vincular identidad y voto.
+
+        ```ts
+        export const calcularNullifier = (
+          credencial: string,
+          idEleccion: number
+        ): `0x${string}` => {
+          if (!esCredencialValida(credencial)) {
+            throw new CredencialNulificadorInvalidaError('Credencial inválida')
+          }
+          if (!esIdEleccionValido(idEleccion)) {
+            throw new CredencialNulificadorInvalidaError('idEleccion inválido')
+          }
+          const payload = `${credencial}:${idEleccion}`
+          return `0x${keccak256(payload)}`
+        }
+        ```
+      '''
+    }
+
+    validationCredentialTs = codeFile "validation-credential.ts" {
+      technology "Web Crypto / js-sha3"
+      summary "Genera secreto efímero en RAM y su commit keccak256(secreto) para Blind Signing (VOTAR-377)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/validation-credential.ts "src/features/voto/crypto/validation-credential.ts"
+      description '''
+        Implementa la mitad cliente del esquema commit/reveal: en Fase 1 envía solo `commit`, en Fase 2 anónima revela `secreto` y luego lo borra de RAM con `zeroize()`.
+
+        ```ts
+        export const createValidationCredential = (): ValidationCredential => {
+          const secretoBytes = new Uint8Array(32)
+          globalThis.crypto.getRandomValues(secretoBytes)
+          let secretoHex: Hex | null = bytesToHex(secretoBytes)
+          const commit: Hex = `0x${keccak256(secretoBytes)}`
+          let zeroized = false
+
+          return {
+            get secreto(): Hex {
+              if (secretoHex === null) throw new Error('Credencial de validación ya fue zeroizada')
+              return secretoHex
+            },
+            commit,
+            zeroize: () => { if (!zeroized) { secretoBytes.fill(0); secretoHex = null; zeroized = true } },
+          }
+        }
+        ```
+      '''
+    }
+
+    ephemeralWalletTs -> ephemeralWalletSeedTs "Obtiene semilla descifrada y deriva clave privada"
+    ephemeralWalletTs -> voteSignerTs "Firma digest EIP-712 sin exponer clave privada"
+    ephemeralWalletTs -> nullifierTs "Provee publicKeyHex para derivar nullifier"
+  }
+
+  extend votar.bud.cooldownClock {
+    cooldownClockTs = codeFile "cooldown-clock.ts" {
+      technology "TypeScript / localStorage"
+      summary "Ancla unlockAtNodeSeconds al reloj del nodo y extrapola con wall-clock sin resets espurios"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/cooldown-clock.ts "src/features/voto/crypto/cooldown-clock.ts"
+      description '''
+        Evita que el countdown vuelva a `minIntervalSeconds` en cada refetch cuando no se mina un bloque nuevo en Sepolia/Hardhat; persiste en `localStorage` por `(idEleccion, scope)`.
+
+        ```ts
+        export const computeRemainingSeconds = (
+          anchor: CooldownAnchor,
+          nowWallMs: number = Date.now()
+        ): number => {
+          const elapsedWallSeconds = (nowWallMs - anchor.observedAtWallMs) / 1000
+          const estimatedNodeNow = anchor.observedBlockTimestamp + elapsedWallSeconds
+          const remaining = anchor.unlockAtNodeSeconds - estimatedNodeNow
+          return remaining > 0 ? Math.ceil(remaining) : 0
+        }
+        ```
+      '''
+    }
+
+    useEstadoRevotoTs = codeFile "use-estado-revoto.ts" {
+      technology "React / TanStack Query"
+      summary "Sincroniza intentos consumidos y cooldown con revotePolicyService (maneja HTTP 429)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/hooks/use-estado-revoto.ts "src/features/voto/hooks/use-estado-revoto.ts"
+      description '''
+        Consulta `/estado-revoto` y ejecuta `registrarConsumoIntento(votosObjetivo)` tras confirmar on-chain; ante `429` invalida la caché para re-sincronizar.
+
+        ```ts
+        export const useRegistrarConsumoIntento = (idEleccion: number, votanteScope: string) => {
+          const queryClient = useQueryClient()
+          return useMutation<EstadoRevoto, Error, number | undefined>({
+            mutationFn: (votosObjetivo) => registrarConsumoIntento(idEleccion, votosObjetivo),
+            onSuccess: (data) => {
+              queryClient.setQueryData(estadoRevotoQueryKey(idEleccion, votanteScope), data)
+            },
+            onError: () => {
+              void queryClient.invalidateQueries({ queryKey: estadoRevotoQueryKey(idEleccion, votanteScope) })
+            },
+          })
+        }
+        ```
+      '''
+    }
+
+    useEstadoRevotoTs -> cooldownClockTs "Provee remaining off-chain como ancla inicial"
+  }
+
+  extend votar.bud.pendingCastRecovery {
+    pendingVoteCastTs = codeFile "pending-vote-cast.ts" {
+      technology "TypeScript / localStorage"
+      summary "Persiste txHash en vuelo por idEleccion para reanudar espera de recibo tras F5 o cierre de pestaña"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/pending-vote-cast.ts "src/features/voto/crypto/pending-vote-cast.ts"
+      description '''
+        Guarda `{ idEleccion, txHash, startedAt }` en `localStorage` con TTL máximo (`PENDING_VOTE_CAST_MAX_AGE_MS`) para recuperar casts pendientes sin re-transmitir.
+
+        ```ts
+        export const savePendingVoteCast = (idEleccion: number, txHash: Hex): void => {
+          const payload: PendingVoteCast = { idEleccion, txHash, startedAt: Date.now() }
+          globalThis.localStorage.setItem(storageKey(idEleccion), JSON.stringify(payload))
+        }
+
+        export const loadPendingVoteCast = (idEleccion: number): PendingVoteCast | null => {
+          const raw = globalThis.localStorage.getItem(storageKey(idEleccion))
+          if (!raw) return null
+          const parsed = JSON.parse(raw) as Partial<PendingVoteCast>
+          if (Date.now() - (parsed.startedAt ?? 0) > PENDING_VOTE_CAST_MAX_AGE_MS) {
+            clearPendingVoteCast(idEleccion)
+            return null
+          }
+          return parsed as PendingVoteCast
+        }
+        ```
+      '''
+    }
+
+    voterStateTs = codeFile "voter-state.ts" {
+      technology "viem / BallotContract view"
+      summary "Lee getVoterState, hasVoted e isNullifierUsed on-chain para conciliar estado real"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/voter-state.ts "src/features/voto/crypto/voter-state.ts"
+      description '''
+        Consulta la blockchain directamente como fuente de verdad para cooldown (`getVoterState`) y prevención de doble emisión tras cierre de pestaña (`hasVoted`).
+
+        ```ts
+        export const leerVoterState = async (
+          idEleccion: number,
+          nullifier: `0x${string}`,
+          ballotContractAddress: `0x${string}`
+        ): Promise<VoterStateOnChain> => {
+          const client = createVotePublicClient()
+          const [votesUsed, lastVoteAt, cooldownRemaining, blockTimestamp] =
+            await client.readContract({
+              address: ballotContractAddress,
+              abi: BALLOT_CONTRACT_ABI,
+              functionName: 'getVoterState',
+              args: [BigInt(idEleccion), toBytes32(nullifier)],
+            })
+          return { votesUsed: Number(votesUsed), lastVoteAt: Number(lastVoteAt), cooldownRemaining: Number(cooldownRemaining), blockTimestamp: Number(blockTimestamp) }
+        }
+        ```
+      '''
+    }
+
+    pendingVoteCastTs -> voterStateTs "Verifica estado on-chain si el recibo ya fue minado"
+  }
+
+  extend votar.bud.proofRequester {
+    useMerkleProofTs = codeFile "use-merkle-proof.ts" {
+      technology "React / TanStack Query"
+      summary "Hook de mutación que solicita el Merkle Proof on-demand para el votante autenticado"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/hooks/use-merkle-proof.ts "src/features/voto/hooks/use-merkle-proof.ts"
+      description '''
+        Invoca `GET /elecciones/:id/merkle-proof` usando la sesión del votante sin persistir pruebas en disco.
+
+        ```ts
+        export const useSolicitarMerkleProof = (idEleccion: number) => {
+          return useMutation<VoterMerkleProof, Error>({
+            mutationFn: () => solicitarMerkleProof(idEleccion),
+          })
+        }
+        ```
+      '''
+    }
+
+    validacionApiTs = codeFile "validacion-api.ts" {
+      technology "TypeScript / Fetch & Axios"
+      summary "Cliente en dos fases de la Entidad de Firmas Digitales (commit autenticado + reveal anónimo)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/api/validacion-api.ts "src/features/voto/api/validacion-api.ts"
+      description '''
+        Ejecuta Blind Signing (VOTAR-377): Fase 1 registra `commit = keccak256(secreto)` con cookie; Fase 2 revela `secreto` + payload con `credentials: 'omit'`.
+
+        ```ts
+        export const emitirCredencialValidacion = async (idEleccion: number, commit: Hex) => {
+          const { data } = await votanteApiClient.post<CredencialEmitida>(
+            `/elecciones/${idEleccion}/validacion/credencial`,
+            { commit }
+          )
+          return data
+        }
+
+        export const solicitarFirmaValidacion = async (
+          idEleccion: number,
+          solicitud: SolicitudFirmaValidacion
+        ): Promise<FirmaValidacion> => {
+          const response = await fetch(`${baseUrl}/validacion/elecciones/${idEleccion}/firma`, {
+            method: 'POST',
+            credentials: 'omit',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify(solicitud),
+          })
+          return (await response.json()) as FirmaValidacion
+        }
+        ```
+      '''
+    }
+
+    useMerkleProofTs -> validacionApiTs "Precede la obtención de credencial de validación"
+  }
+
+  extend votar.bud.blockchainClient {
+    voteTransmitterTs = codeFile "vote-transmitter.ts" {
+      technology "viem / Relayer REST"
+      summary "Autoriza capacidad de gas, envía voto firmado al relayer y espera recibo por RPC público"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/vote-transmitter.ts "src/features/voto/crypto/vote-transmitter.ts"
+      description '''
+        El navegador nunca tiene clave de gas (VOTAR-497): obtiene un `relayToken`, hace `POST /relayer/cast` sin cookies, notifica `onTxHash` apenas responde y espera `waitForTransactionReceipt`.
+
+        ```ts
+        const createDefaultRelayCast = (): RelayCastFn => {
+          let relayToken: string | null = null
+          let expiresAtMs = 0
+          return async (input) => {
+            const now = Date.now()
+            if (!relayToken || now >= expiresAtMs - 30_000) {
+              const auth = await solicitarAutorizacionRelayer(input.signed.electionId)
+              relayToken = auth.relayToken
+              expiresAtMs = Date.parse(auth.expiresAt) || now
+            }
+            return await postRelayerCast(input.signed.electionId, buildRelayerCastBody(input, relayToken))
+          }
+        }
+        ```
+      '''
+    }
+
+    rpcClientTs = codeFile "rpc-client.ts" {
+      technology "viem PublicClient"
+      summary "Cliente JSON-RPC solo lectura para waitForTransactionReceipt y view calls"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/rpc-client.ts "src/features/voto/crypto/rpc-client.ts"
+      description '''
+        Configura `createPublicClient` de `viem` con transporte failover multi-proveedor y polling adaptado a dev/Sepolia.
+
+        ```ts
+        export const createVotePublicClient = (
+          rpcUrl?: string,
+          chainId = getChainId()
+        ): VotePublicClient => {
+          const urls = rpcUrl ? [rpcUrl] : getRpcUrls()
+          return createPublicClient({
+            chain: resolveChain(chainId),
+            transport: createVoteRpcTransport(urls),
+            pollingInterval: isDev ? 1_000 : 4_000,
+          })
+        }
+        ```
+      '''
+    }
+
+    rpcFailoverTransportTs = codeFile "rpc-failover-transport.ts" {
+      technology "viem fallback transport"
+      summary "Transporte RPC con rotación automática y verificación de block skew entre nodos (VOTAR-386)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/rpc-failover-transport.ts "src/features/voto/crypto/rpc-failover-transport.ts"
+      description '''
+        Envuelve cada endpoint HTTP verificando que el nodo secundario no esté desfasado más allá de `RPC_MAX_BLOCK_SKEW` antes de responder.
+
+        ```ts
+        if (index > 0 && referenceBlock != null) {
+          const candidateBlock = await fetchEthBlockNumber(url, options.timeoutMs, options.fetchFn)
+          if (!isBlockSkewAcceptable(referenceBlock, candidateBlock, RPC_MAX_BLOCK_SKEW)) {
+            options.onFailover(formatRpcFailoverLog({ reason: 'unavailable', /* ... */ }))
+            throw new Error(`RPC node block skew too high`)
+          }
+        }
+        ```
+      '''
+    }
+
+    voteTransmitterTs -> rpcClientTs "Espera confirmación on-chain sin reintentar el cast si ya existe txHash"
+    rpcClientTs -> rpcFailoverTransportTs "Usa fallback transport multi-proveedor"
+  }
+}
+
+views 'Nivel 4 — Código / BUD' {
+  view bud_auth_code of votar.bud.auth {
+    title "Módulo de Autenticación BUD"
+    include *
+    autoLayout TopBottom
+  }
+
+  view bud_ballot_code of votar.bud.ballot {
+    title "Selector de Candidatos"
+    include *
+    autoLayout TopBottom
+  }
+
+  view bud_selection_code of votar.bud.selection {
+    title "Confirmación de Boleta Única Digital"
+    include *
+    autoLayout TopBottom
+  }
+
+  view bud_cryptoEngine_code of votar.bud.cryptoEngine {
+    title "Generador Criptográfico"
+    include *
+    autoLayout TopBottom
+  }
+
+  view bud_cooldownClock_code of votar.bud.cooldownClock {
+    title "Reloj de Cooldown Anclado"
+    include *
+    autoLayout TopBottom
+  }
+
+  view bud_pendingCastRecovery_code of votar.bud.pendingCastRecovery {
+    title "Recuperación de Cast Pendiente"
+    include *
+    autoLayout TopBottom
+  }
+
+  view bud_proofRequester_code of votar.bud.proofRequester {
+    title "Manejador de Pruebas"
+    include *
+    autoLayout TopBottom
+  }
+
+  view bud_blockchainClient_code of votar.bud.blockchainClient {
+    title "Cliente Blockchain BUD"
+    include *
+    autoLayout TopBottom
+  }
+}

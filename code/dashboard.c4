@@ -1,0 +1,364 @@
+model {
+  extend votar.dashboard.statsViewer {
+    dashboardPublicoPageTsx = codeFile "dashboard-publico-page.tsx" {
+      technology "React / TanStack Query"
+      summary "Página pública del Portal de Transparencia con control de visibilidad por sección (VOTAR-459)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/dashboard-publico-page.tsx "src/features/dashboard-publico/components/dashboard-publico-page.tsx"
+      description '''
+        Coordina resumen, padrón, estado, oferta y resultados; evita disparar requests de escrutinio cuando `visibleResultados === false` y congela indicadores tras el cierre.
+
+        ```tsx
+        const comicioQuery = useDashboardPublicoComicio(idEleccion)
+        const visibleResultados = useSeccionDashboardVisible(idEleccion, 'resultados')
+        const escrutinioEnabled = comicioQuery.isSuccess && visibleResultados !== false
+        const isFrozen = isDashboardFrozen(comicioQuery.data)
+        // ...
+        {section === 'resultados' && visibleResultados === false && (
+          <DashboardPublicoErrorPanel
+            title='Sección no disponible'
+            description='La autoridad electoral no publica esta información mientras el comicio está en curso.'
+          />
+        )}
+        ```
+      '''
+    }
+
+    escrutinioPanelTsx = codeFile "escrutinio-panel.tsx" {
+      technology "React / Recharts"
+      summary "Panel de escrutinio con gráficos de barras/donas, diálogo de ganadores y exportación"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/escrutinio-panel.tsx "src/features/dashboard-publico/components/escrutinio-panel.tsx"
+      description '''
+        Transforma el DTO del escrutinio en datos para Recharts (`toBarChartData`, `toDonutChartData`, `buildGanadores`) y muestra el banner de resultados definitivos cuando `congelado === true`.
+
+        ```tsx
+        const isPreOpen = estadoComicio === 'BORRADOR' || estadoComicio === 'CONFIGURADA'
+        const escrutinioQuery = useEscrutinio(idEleccion, enabled && !isPreOpen)
+        // ...
+        const barData = toBarChartData(data)
+        const donutData = toDonutChartData(data, { permitirVotoNulo: data.permitirVotoNulo ?? true })
+        const ganadores = buildGanadores(data)
+        ```
+      '''
+    }
+
+    useEscrutinioTs = codeFile "use-escrutinio.ts" {
+      technology "TanStack Query / Zod"
+      summary "Hook de polling fallback cada 5s que se detiene automáticamente al congelarse el comicio"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/hooks/use-escrutinio.ts "src/features/dashboard-publico/hooks/use-escrutinio.ts"
+      description '''
+        Consulta `GET /elecciones/:id/resultados` y detiene el `refetchInterval` cuando `data.congelado`, `CERRADA` o `ESCRUTADA`; no reintenta ante 403/404/422/503.
+
+        ```ts
+        export const useEscrutinio = (idEleccion: number, enabled = true) =>
+          useQuery({
+            queryKey: escrutinioQueryKey(idEleccion),
+            queryFn: () => obtenerEscrutinio(idEleccion),
+            enabled: enabled && Number.isFinite(idEleccion) && idEleccion > 0,
+            refetchInterval: (query) => {
+              const data = query.state.data as Escrutinio | undefined
+              if (!data) return 5_000
+              if (data.congelado || data.estado === 'CERRADA' || data.estado === 'ESCRUTADA') return false
+              return 5_000
+            },
+          })
+        ```
+      '''
+    }
+
+    useDashboardPublicoWebsocketTs = codeFile "use-dashboard-publico-websocket.ts" {
+      technology "Socket.IO Client"
+      summary "Sincroniza las 8 vistas del dashboard con coalesce de 1s ante ráfagas de votos (VOTAR-518)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/hooks/use-dashboard-publico-websocket.ts "src/features/dashboard-publico/hooks/use-dashboard-publico-websocket.ts"
+      description '''
+        Se conecta directo al namespace `/elecciones` del backend, agrupa invalidaciones durante 1s y escucha tanto `dashboard:actualizado` (sin conteos) como `resultados:actualizados`.
+
+        ```ts
+        const socket = io(`${BACKEND_URL}/elecciones`, { transports: ['websocket', 'polling'] })
+        socket.on('connect', () => {
+          socket.emit('dashboard:subscribe', { idEleccion })
+          if (hasConnected) scheduleInvalidation(allDashboardQueryKeys(idEleccion))
+          hasConnected = true
+        })
+        socket.on('resultados:actualizados', (data) => {
+          if (data.idEleccion === idEleccion) scheduleInvalidation(liveStatsQueryKeys(idEleccion))
+        })
+        socket.on('dashboard:actualizado', (data) => {
+          if (data.idEleccion === idEleccion) scheduleInvalidation(liveStatsQueryKeys(idEleccion))
+        })
+        ```
+      '''
+    }
+
+    dashboardPublicoPageTsx -> escrutinioPanelTsx "Renderiza panel cuando visibleResultados !== false"
+    dashboardPublicoPageTsx -> useDashboardPublicoWebsocketTs "Mantiene sincronizadas las secciones públicas vía WS"
+    escrutinioPanelTsx -> useEscrutinioTs "Consume query de escrutinio con fallback polling"
+  }
+
+  extend votar.dashboard.transaccionesViewer {
+    transaccionesPublicaPageTsx = codeFile "transacciones-publica-page.tsx" {
+      technology "React / TanStack Query"
+      summary "Vista pública /dashboard/transacciones protegida por visibilidad de sección"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/transacciones-publica-page.tsx "src/features/dashboard-publico/components/transacciones-publica-page.tsx"
+      description '''
+        Espera a resolver `comicioQuery` para comprobar `visible !== false` antes de consultar el historial de transacciones on-chain indexadas.
+
+        ```tsx
+        const comicioQuery = useDashboardPublicoComicio(idEleccion)
+        const isFrozen = comicioQuery.data ? isDashboardFrozen(comicioQuery.data) : false
+        const visible = useSeccionDashboardVisible(idEleccion, 'transacciones')
+        const transaccionesQuery = useTransaccionesPublica(idEleccion, {
+          isFrozen,
+          enabled: comicioQuery.isSuccess ? visible !== false : false,
+        })
+        ```
+      '''
+    }
+
+    transaccionesBlockchainTableTsx = codeFile "transacciones-blockchain-table.tsx" {
+      technology "React / TypeScript"
+      summary "Tabla cronológica de txs on-chain con sanitización y enlaces seguros a Etherscan (VOTAR-373)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/transacciones-blockchain-table.tsx "src/features/dashboard-publico/components/transacciones-blockchain-table.tsx"
+      description '''
+        Muestra marca de tiempo (AR), bloque, contrato, evento y enlace externo validado con `toSafeNavigationUrl`.
+
+        ```tsx
+        {transacciones.map((tx) => {
+          const explorerUrl = toSafeNavigationUrl(tx.explorerUrl)
+          return (
+            <tr key={tx.hashTransaccion}>
+              <td>{formatMarcaTiempo(tx.marcaTiempo)}</td>
+              <td>#{tx.numeroBloque.toLocaleString('es-AR')}</td>
+              <td>{toUntrustedPlainText(tx.descripcionLegible)}</td>
+              <td>{truncateHash(tx.hashTransaccion)}</td>
+              <td>{explorerUrl ? <a href={explorerUrl} target='_blank' rel='noopener noreferrer'>{red}</a> : null}</td>
+            </tr>
+          )
+        })}
+        ```
+      '''
+    }
+
+    transaccionesPublicaApiTs = codeFile "transacciones-publica-api.ts" {
+      technology "TypeScript / publicApiClient"
+      summary "GET /elecciones/:id/transacciones-publica (índice PostgreSQL sin RPC directo)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/api/transacciones-publica-api.ts "src/features/dashboard-publico/api/transacciones-publica-api.ts"
+      description '''
+        Consulta el índice público append-only del backend evitando `eth_getLogs` en el navegador.
+
+        ```ts
+        export const obtenerTransaccionesPublica = async (
+          idEleccion: number
+        ): Promise<TransaccionesPublica> => {
+          const { data } = await publicApiClient.get<TransaccionesPublica>(
+            `/elecciones/${idEleccion}/transacciones-publica`
+          )
+          return data
+        }
+        ```
+      '''
+    }
+
+    useTransaccionesPublicaTs = codeFile "use-transacciones-publica.ts" {
+      technology "TanStack Query"
+      summary "Hook con polling cada 30s mientras el comicio no esté congelado"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/hooks/use-transacciones-publica.ts "src/features/dashboard-publico/hooks/use-transacciones-publica.ts"
+      description '''
+        Mantiene el listado actualizado cada 30s durante la elección y lo detiene cuando `isFrozen` es verdadero.
+
+        ```ts
+        export const useTransaccionesPublica = (
+          idEleccion: number,
+          options: UseTransaccionesPublicaOptions = {}
+        ) => {
+          const { isFrozen = false, enabled = true } = options
+          return useQuery({
+            queryKey: transaccionesPublicaQueryKey(idEleccion),
+            queryFn: () => obtenerTransaccionesPublica(idEleccion),
+            enabled: enabled && Number.isFinite(idEleccion) && idEleccion > 0,
+            refetchInterval: isFrozen ? false : 30_000,
+          })
+        }
+        ```
+      '''
+    }
+
+    transaccionesPublicaPageTsx -> useTransaccionesPublicaTs "Obtiene historial indexado"
+    transaccionesPublicaPageTsx -> transaccionesBlockchainTableTsx "Renderiza filas y enlaces Etherscan"
+    useTransaccionesPublicaTs -> transaccionesPublicaApiTs "Invoca GET /transacciones-publica"
+  }
+
+  extend votar.dashboard.participacionExporter {
+    participacionPublicaPageTsx = codeFile "participacion-publica-page.tsx" {
+      technology "React / Recharts"
+      summary "Vista /dashboard/participacion con botón Exportar PNG sobre el contenedor chartRef (VOTAR-376)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/participacion-publica-page.tsx "src/features/dashboard-publico/components/participacion-publica-page.tsx"
+      description '''
+        Muestra curva temporal, tarjetas de afluencia y fórmula transparente; dispara `exportParticipacionPng` capturando `chartRef.current` en local.
+
+        ```tsx
+        const handleExportPng = async (): Promise<void> => {
+          if (!chartRef.current || !comicioQuery.data || isExportingPng) return
+          setIsExportingPng(true)
+          try {
+            await exportParticipacionPng({
+              node: chartRef.current,
+              idEleccion,
+              nombreComicio: comicioQuery.data.nombre,
+            })
+          } finally {
+            setIsExportingPng(false)
+          }
+        }
+        ```
+      '''
+    }
+
+    exportParticipacionPngTs = codeFile "export-participacion-png.ts" {
+      technology "html-to-image"
+      summary "Renderiza el nodo DOM de participación a PNG 2x client-side sin round-trip al servidor"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/lib/participacion-export/export-participacion-png.ts "src/features/dashboard-publico/lib/participacion-export/export-participacion-png.ts"
+      description '''
+        Convierte el elemento HTML del gráfico en un `Blob` PNG con fondo blanco y `pixelRatio: 2` y dispara la descarga local.
+
+        ```ts
+        export const exportParticipacionPng = async ({
+          node,
+          idEleccion,
+          nombreComicio,
+          exportadoEn = new Date(),
+        }: ExportParticipacionPngParams): Promise<void> => {
+          const blob = await toBlob(node, { pixelRatio: 2, backgroundColor: '#ffffff' })
+          if (!blob) throw new Error('No se pudo generar la imagen PNG de la curva de participación.')
+          const nombreArchivo = buildParticipacionExportFilename(idEleccion, nombreComicio, exportadoEn)
+          descargarArchivo(blob, nombreArchivo)
+        }
+        ```
+      '''
+    }
+
+    participacionExportFilenameTs = codeFile "participacion-export-filename.ts" {
+      technology "TypeScript"
+      summary "Genera nombre determinístico participacion-{id}-{slug}-{YYYYMMDD}.png"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/lib/participacion-export/participacion-export-filename.ts "src/features/dashboard-publico/lib/participacion-export/participacion-export-filename.ts"
+      description '''
+        Normaliza el título del comicio y fecha UTC para nombrar el archivo descargado.
+
+        ```ts
+        export const buildParticipacionExportFilename = (
+          idEleccion: number,
+          nombre: string,
+          exportadoEn = new Date()
+        ): string => {
+          const slug = slugifyNombreComicio(nombre)
+          const fecha = exportadoEn.toISOString().slice(0, 10).replace(/-/g, '')
+          return `participacion-${idEleccion}-${slug}-${fecha}.png`
+        }
+        ```
+      '''
+    }
+
+    participacionPublicaPageTsx -> exportParticipacionPngTs "Captura canvas local al pulsar Exportar PNG"
+    exportParticipacionPngTs -> participacionExportFilenameTs "Construye nombre del archivo exportado"
+  }
+
+  extend votar.dashboard.localVerifier {
+    verificadorReciboTsx = codeFile "verificador-recibo.tsx" {
+      technology "React / TanStack Query"
+      summary "Interfaz pública E2E /verificar/:txHash para corroborar inclusión sin revelar el voto (VOTAR-366)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/verificador-recibo.tsx "src/features/voto/components/verificador-recibo.tsx"
+      description '''
+        Valida el formato `0x + 64 hex` y ejecuta `verificarInclusionVotoLocal` directamente contra blockchain sin autenticar al ciudadano.
+
+        ```tsx
+        const verificarQuery = useQuery({
+          queryKey: ['verificar-voto-inclusion', submittedHash],
+          queryFn: () => verificarInclusionVotoLocal(submittedHash),
+          enabled: Boolean(submittedHash),
+          retry: false,
+        })
+        ```
+      '''
+    }
+
+    verificarVotoInclusionTs = codeFile "verificar-voto-inclusion.ts" {
+      technology "viem / ElectionFactory + BallotContract ABI"
+      summary "Verifica txHash directamente on-chain decodificando SignedVoteCast y validando contra ElectionFactory"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/verificar-voto-inclusion.ts "src/features/voto/crypto/verificar-voto-inclusion.ts"
+      description '''
+        Consulta `getTransactionReceipt` por RPC, decodifica `SignedVoteCast` para obtener `electionId` y confirma que el evento provenga del `BallotContract` registrado en `ElectionFactory` sin exponer selección ni nullifier.
+
+        ```ts
+        const findSignedVoteCast = (logs: readonly Log[]) => {
+          for (const log of logs) {
+            const decoded = decodeEventLog({ abi: BALLOT_CONTRACT_ABI, data: log.data, topics: log.topics })
+            if (decoded.eventName !== 'SignedVoteCast') continue
+            const electionId = Number(decoded.args.electionId)
+            return { electionId, ballotAddress: log.address as Hex }
+          }
+          return null
+        }
+
+        const resolveElectionBallotAddress = async (publicClient, electionFactoryAddress, electionId) => {
+          const deployment = await publicClient.readContract({
+            address: electionFactoryAddress,
+            abi: ELECTION_FACTORY_ABI,
+            functionName: 'getElection',
+            args: [BigInt(electionId)],
+          })
+          return deployment.ballot
+        }
+        ```
+      '''
+    }
+
+    reciboApiTs = codeFile "recibo-api.ts" {
+      technology "TypeScript / Fetch (credentials: omit)"
+      summary "Cliente público de firma y verificación de comprobantes sin cookies ni JWT (VOTAR-360)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/api/recibo-api.ts "src/features/voto/api/recibo-api.ts"
+      description '''
+        Expone `verificarRecibo(txHash)` y `firmarRecibo(...)` siempre con `credentials: 'omit'`.
+
+        ```ts
+        export async function verificarRecibo(txHash: string): Promise<VerificarReciboResponse> {
+          const response = await fetch(`${getBaseUrl()}/recibos/verificar/${encodeURIComponent(txHash)}`, {
+            method: 'GET',
+            credentials: 'omit',
+            headers: { Accept: 'application/json' },
+          })
+          if (!response.ok) throw new Error(await parseErrorMessage(response))
+          return response.json() as Promise<VerificarReciboResponse>
+        }
+        ```
+      '''
+    }
+
+    verificadorReciboTsx -> verificarVotoInclusionTs "Verifica inclusión directamente contra RPC público"
+    verificadorReciboTsx -> reciboApiTs "Soporta verificación complementaria de recibo firmado"
+  }
+}
+
+views 'Nivel 4 — Código / Dashboard Público' {
+  view dashboard_statsViewer_code of votar.dashboard.statsViewer {
+    title "Visualizador de Resultados"
+    include *
+    autoLayout TopBottom
+  }
+
+  view dashboard_transaccionesViewer_code of votar.dashboard.transaccionesViewer {
+    title "Historial de Transacciones"
+    include *
+    autoLayout TopBottom
+  }
+
+  view dashboard_participacionExporter_code of votar.dashboard.participacionExporter {
+    title "Exportador PNG Participación"
+    include *
+    autoLayout TopBottom
+  }
+
+  view dashboard_localVerifier_code of votar.dashboard.localVerifier {
+    title "Verificador de Voto"
+    include *
+    autoLayout TopBottom
+  }
+}

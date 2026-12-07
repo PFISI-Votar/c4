@@ -1,0 +1,883 @@
+model {
+  extend votar.panel.adminAuth {
+    adminLoginScreenTsx = codeFile "admin-login-screen.tsx" {
+      technology "React / TypeScript"
+      summary "Pantalla de login de Autoridad Electoral con paso de verificación 2FA"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/auth/sign-in/components/admin-login-screen.tsx "src/features/auth/sign-in/components/admin-login-screen.tsx"
+      description '''
+        Renderiza el acceso al Panel de Gestión y cambia el encabezado dinámicamente cuando se activa el desafío TOTP en dos pasos.
+
+        ```tsx
+        export const AdminLoginScreen = ({ redirectTo }: AdminLoginScreenProps) => {
+          const [twoFactorActive, setTwoFactorActive] = useState(false)
+
+          return (
+            <Card>
+              <CardTitle>
+                {twoFactorActive ? 'Verificación en dos pasos' : 'Autoridad Electoral'}
+              </CardTitle>
+              <CardContent>
+                <UserAuthForm
+                  redirectTo={redirectTo}
+                  variant='panel'
+                  onTwoFactorStepChange={setTwoFactorActive}
+                />
+              </CardContent>
+            </Card>
+          )
+        }
+        ```
+      '''
+    }
+
+    adminTwoFactorFormTsx = codeFile "admin-two-factor-form.tsx" {
+      technology "React / Zod / QRCode"
+      summary "Formulario OTP TOTP (6 dígitos) y generación local de QR en setup_required"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/auth/sign-in/components/admin-two-factor-form.tsx "src/features/auth/sign-in/components/admin-two-factor-form.tsx"
+      description '''
+        Genera el código QR en el navegador cuando el administrador configura 2FA por primera vez y valida el código contra `/auth/2fa/verify`.
+
+        ```tsx
+        useEffect(() => {
+          if (!otpauthUrl) return
+          QRCode.toDataURL(otpauthUrl, { width: 200, margin: 1, errorCorrectionLevel: 'M' })
+            .then((dataUrl) => setQrState({ otpauthUrl, dataUrl }))
+        }, [otpauthUrl])
+
+        const handleSubmit = async (data: z.infer<typeof formSchema>) => {
+          const response = await verifyTwoFactor({
+            challengeToken: challenge.challengeToken,
+            code: data.code,
+          })
+          if (response.user) onVerified(response.user)
+        }
+        ```
+      '''
+    }
+
+    authApiTs = codeFile "auth-api.ts" {
+      technology "TypeScript / Axios"
+      summary "Cliente REST de autenticación admin, 2FA, refresh y contención de sesiones (VOTAR-492)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/auth/services/auth-api.ts "src/features/auth/services/auth-api.ts"
+      description '''
+        Expone `login`, `verifyTwoFactor`, `getCurrentUser`, `refreshSession`, `logout` y endpoints de revocación de sesiones activas para `PAUSER_ROLE`.
+
+        ```ts
+        export const login = async (input: LoginInput): Promise<AuthResponse> => {
+          const { data } = await apiClient.post<AuthResponse>('/auth/login', input)
+          return data
+        }
+
+        export const verifyTwoFactor = async (input: VerifyTwoFactorInput): Promise<AuthResponse> => {
+          const { data } = await apiClient.post<AuthResponse>('/auth/2fa/verify', input)
+          return data
+        }
+
+        export const revocarTodasLasSesiones = async (input: {
+          motivo: string
+          preservarSesionActual?: boolean
+        }) => {
+          const { data } = await apiClient.post('/auth/sessions/revocar-todas', {
+            ...input,
+            confirmacion: 'REVOCAR_TODAS_LAS_SESIONES',
+          })
+          return data
+        }
+        ```
+      '''
+    }
+
+    authSessionTs = codeFile "auth-session.ts" {
+      technology "TypeScript / Zustand"
+      summary "Renovación programada de access token, timeout por inactividad y sonda 403"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/auth/services/auth-session.ts "src/features/auth/services/auth-session.ts"
+      description '''
+        Hidrata sesión con `/auth/me` o `/auth/refresh`, corta sesiones inactivas llamando `logout()` real y sondea `/elecciones` ante acceso sin rol para generar auditoría `ACCESO_DENEGADO`.
+
+        ```ts
+        export const ensureValidAccessToken = async (): Promise<boolean> => {
+          try {
+            const user = await getCurrentUser()
+            useAuthStore.getState().auth.setSession(user)
+            scheduleAccessTokenRefresh()
+            return true
+          } catch {
+            try {
+              const response = await refreshSession()
+              if (!response.user) { useAuthStore.getState().auth.reset(); return false }
+              useAuthStore.getState().auth.setSession(response.user)
+              scheduleAccessTokenRefresh()
+              return true
+            } catch {
+              useAuthStore.getState().auth.reset()
+              return false
+            }
+          }
+        }
+        ```
+      '''
+    }
+
+    adminLoginScreenTsx -> adminTwoFactorFormTsx "Despliega desafío TOTP si requiere 2FA"
+    adminTwoFactorFormTsx -> authApiTs "Envía /auth/2fa/verify"
+    authSessionTs -> authApiTs "Renueva /auth/refresh y ejecuta logout por inactividad"
+  }
+
+  extend votar.panel.voterManager {
+    padronUploadFormTsx = codeFile "padron-upload-form.tsx" {
+      technology "React / Zod / react-hook-form"
+      summary "Formulario de carga CSV/Excel con selección de criterio de hash y envío a preview"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/padron/components/padron-upload-form.tsx "src/features/padron/components/padron-upload-form.tsx"
+      description '''
+        Permite cargar `.csv`, `.xlsx` o `.xls` en comicios `BORRADOR`, seleccionar columnas y criterio de hashing (`DNI`, `EMAIL`, `DNI_Y_EMAIL`) antes de previsualizar.
+
+        ```tsx
+        const formSchema = z.object({
+          idEleccion: z.number().int().positive(),
+          archivo: z
+            .instanceof(File)
+            .refine((file) => esArchivoPadronSoportado(file), 'El archivo debe ser .csv, .xlsx o .xls'),
+        })
+        // Al seleccionar el archivo:
+        const registros = await parseArchivoPadron(values.archivo, campos)
+        guardarPreview(values.idEleccion, { registros, campos, criterioHash })
+        ```
+      '''
+    }
+
+    parseArchivoPadronTs = codeFile "parse-archivo-padron.ts" {
+      technology "XLSX / PapaParse"
+      summary "Parser unificado de archivos CSV y Excel (.xlsx/.xls) en navegador"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/padron/lib/parse-archivo-padron.ts "src/features/padron/lib/parse-archivo-padron.ts"
+      description '''
+        Detecta el formato del archivo y convierte la primera hoja de Excel o el CSV en una estructura uniforme `RegistroPreview[]`.
+
+        ```ts
+        export async function parseArchivoPadron(
+          file: File,
+          camposEsperados: ClaveCampoPadron[]
+        ): Promise<RegistroPreview[]> {
+          if (esExcel(file)) {
+            return parseExcelPadron(file, camposEsperados)
+          }
+          const texto = await file.text()
+          return parseCsvPadron(texto, camposEsperados)
+        }
+        ```
+      '''
+    }
+
+    validarPadronTs = codeFile "validar-padron.ts" {
+      technology "TypeScript"
+      summary "Valida formato DNI/email y detecta duplicados client-side según criterioHash"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/padron/lib/validar-padron.ts "src/features/padron/lib/validar-padron.ts"
+      description '''
+        Clasifica cada fila del padrón (`OK`, `DNI_INVALIDO`, `EMAIL_INVALIDO`, `DUPLICADO`) usando una clave de deduplicación alineada al criterio elegido.
+
+        ```ts
+        export function claveDedup(
+          dni: string,
+          email: string,
+          criterio: CriterioHashPadron = CriterioHashPadron.DNI
+        ): string {
+          const dniNorm = dni.trim().replace(/\\D/g, '')
+          const emailNorm = email.trim().toLowerCase()
+          if (criterio === CriterioHashPadron.EMAIL) return emailNorm
+          if (criterio === CriterioHashPadron.DNI_Y_EMAIL) return `${dniNorm}:${emailNorm}`
+          return dniNorm
+        }
+        ```
+      '''
+    }
+
+    padronApiTs = codeFile "padron-api.ts" {
+      technology "TypeScript / Axios"
+      summary "Endpoints de padrón: resumen, novedades, hojas paginadas y resumen Merkle"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/padron/api/padron-api.ts "src/features/padron/api/padron-api.ts"
+      description '''
+        Comunica el módulo de padrón del panel con el backend (`GET /padron`, `GET /padron/novedades`, `GET /padron/merkle` y `POST /padron/merkle/publicar`).
+
+        ```ts
+        export const obtenerPadronResumen = async (idEleccion: number): Promise<PadronResumen> => {
+          const { data } = await apiClient.get<PadronResumen>(`/elecciones/${idEleccion}/padron`)
+          return data
+        }
+
+        export const obtenerMerkleResumen = async (idEleccion: number): Promise<MerkleResumen> => {
+          const { data } = await apiClient.get<MerkleResumen>(`/elecciones/${idEleccion}/padron/merkle`)
+          return data
+        }
+        ```
+      '''
+    }
+
+    padronUploadFormTsx -> parseArchivoPadronTs "Parsea CSV o Excel localmente"
+    padronUploadFormTsx -> validarPadronTs "Prevalida filas y duplicados antes de importar"
+    padronUploadFormTsx -> padronApiTs "Envía padrón validado al backend"
+  }
+
+  extend votar.panel.electionConfig {
+    createComicioFormTsx = codeFile "create-comicio-form.tsx" {
+      technology "React / TypeScript"
+      summary "Formulario de alta de comicio en estado BORRADOR (US-316)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/components/create-comicio-form.tsx "src/features/eleccion/components/create-comicio-form.tsx"
+      description '''
+        Envía `crearEleccion(values)` tras validar el esquema y redirige al detalle del comicio recién creado en `BORRADOR`.
+
+        ```tsx
+        export const CreateComicioForm = ({ onCreated, onCancel }: CreateComicioFormProps) => {
+          const handleSubmit = async (values: CreateComicioInput) => {
+            const eleccion = await crearEleccion(values)
+            toast.success(`Comicio creado (ID ${eleccion.idEleccion}, estado ${eleccion.estado})`)
+            onCreated(eleccion.idEleccion)
+          }
+
+          return <ComicioForm mode='create' submitLabel='Crear comicio' onSubmit={handleSubmit} onCancel={onCancel} />
+        }
+        ```
+      '''
+    }
+
+    eleccionSchemaTs = codeFile "schema.ts" {
+      technology "Zod / TypeScript"
+      summary "Esquema Zod de alta de comicio: fechas UTC futuras, tipo de votación y métodos auth"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/data/schema.ts "src/features/eleccion/data/schema.ts"
+      description '''
+        Valida client-side que `fechaInicio` y `fechaFin` sean UTC ISO8601 futuras y que la ventana de cierre sea posterior a la apertura.
+
+        ```ts
+        export const createComicioSchema = z
+          .object({
+            nombre: z.string().min(1, 'El nombre es obligatorio'),
+            fechaInicio: utcIsoDateTimeSchema,
+            fechaFin: utcIsoDateTimeSchema,
+            tipoVotacion: tipoVotacionSchema,
+            metodosAutenticacion: metodosAutenticacionSchema,
+          })
+          .superRefine((data, ctx) => {
+            const ahora = new Date()
+            const inicio = new Date(data.fechaInicio)
+            const fin = new Date(data.fechaFin)
+            if (fin <= inicio) {
+              ctx.addIssue({ code: 'custom', message: 'La fecha de cierre debe ser posterior a la de inicio', path: ['fechaFin'] })
+            }
+          })
+        ```
+      '''
+    }
+
+    eleccionApiTs = codeFile "eleccion-api.ts" {
+      technology "TypeScript / Axios"
+      summary "Cliente REST de comicios: crear, editar, abrir, cerrar, pausar y reanudar"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/api/eleccion-api.ts "src/features/eleccion/api/eleccion-api.ts"
+      description '''
+        Centraliza las operaciones de ciclo de vida del comicio contra `/elecciones`.
+
+        ```ts
+        export const crearEleccion = async (input: CreateComicioInput): Promise<Eleccion> => {
+          const { data } = await apiClient.post<Eleccion>('/elecciones', input)
+          return data
+        }
+
+        export const abrirEleccion = async (idEleccion: number): Promise<Eleccion> => {
+          const { data } = await apiClient.post<Eleccion>(`/elecciones/${idEleccion}/abrir`)
+          return data
+        }
+
+        export const cerrarEleccion = async (idEleccion: number): Promise<Eleccion> => {
+          const { data } = await apiClient.post<Eleccion>(`/elecciones/${idEleccion}/cerrar`)
+          return data
+        }
+        ```
+      '''
+    }
+
+    createComicioFormTsx -> eleccionSchemaTs "Valida payload con createComicioSchema"
+    createComicioFormTsx -> eleccionApiTs "Ejecuta POST /elecciones"
+  }
+
+  extend votar.panel.popupAlertaConfig {
+    configPopupAlertaPanelTsx = codeFile "configuracion-popup-alerta-panel.tsx" {
+      technology "React / react-hook-form / Zod"
+      summary "Panel colapsable para habilitar y editar la advertencia inicial de la BUD (VOTAR-524)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/configuracion-comicio/components/configuracion-popup-alerta-panel.tsx "src/features/eleccion/configuracion-comicio/components/configuracion-popup-alerta-panel.tsx"
+      description '''
+        Sincroniza el formulario con `usePopupAlerta` y bloquea edición de título y descripción cuando el toggle está apagado o el comicio no es editable.
+
+        ```tsx
+        export const ConfiguracionPopupAlertaPanel = ({ idEleccion }: ConfiguracionPopupAlertaPanelProps) => {
+          const configQuery = usePopupAlerta(idEleccion)
+          const guardarMutation = useGuardarPopupAlerta(idEleccion)
+          const canEditForm = configQuery.data?.editable ?? false
+          const habilitado = useWatch({ control: form.control, name: 'habilitado' })
+          const canEditTexts = canEditForm && habilitado
+
+          const handleSubmit = async (values: GuardarPopupAlertaInput) => {
+            await guardarMutation.mutateAsync(values)
+            toast.success('Pop-up de alerta guardado')
+          }
+          // ...
+        }
+        ```
+      '''
+    }
+
+    popupAlertaApiTs = codeFile "popup-alerta-api.ts" {
+      technology "TypeScript / Axios"
+      summary "GET y PUT /elecciones/:id/configuracion-popup-alerta"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/configuracion-comicio/api/popup-alerta-api.ts "src/features/eleccion/configuracion-comicio/api/popup-alerta-api.ts"
+      description '''
+        Consulta y actualiza la configuración del popup de advertencia de la BUD.
+
+        ```ts
+        export const guardarPopupAlerta = async (
+          idEleccion: number,
+          input: GuardarPopupAlertaInput
+        ): Promise<PopupAlerta> => {
+          const { data } = await apiClient.put<PopupAlerta>(
+            `/elecciones/${idEleccion}/configuracion-popup-alerta`,
+            input
+          )
+          return data
+        }
+        ```
+      '''
+    }
+
+    usePopupAlertaTs = codeFile "use-popup-alerta.ts" {
+      technology "TanStack Query"
+      summary "Hooks de query y mutación que invalidan también bud-config tras guardar"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/configuracion-comicio/hooks/use-popup-alerta.ts "src/features/eleccion/configuracion-comicio/hooks/use-popup-alerta.ts"
+      description '''
+        Invalida tanto `['popup-alerta', idEleccion]` como `['bud-config', idEleccion]` al persistir cambios.
+
+        ```ts
+        export const useGuardarPopupAlerta = (idEleccion: number) => {
+          const queryClient = useQueryClient()
+          return useMutation({
+            mutationFn: (input: GuardarPopupAlertaInput) => guardarPopupAlerta(idEleccion, input),
+            onSuccess: async () => {
+              await queryClient.invalidateQueries({ queryKey: popupAlertaQueryKey(idEleccion) })
+              await queryClient.invalidateQueries({ queryKey: ['bud-config', idEleccion] })
+            },
+          })
+        }
+        ```
+      '''
+    }
+
+    configPopupAlertaPanelTsx -> usePopupAlertaTs "Lee y guarda configuración mediante TanStack Query"
+    usePopupAlertaTs -> popupAlertaApiTs "Invoca endpoints configuracion-popup-alerta"
+  }
+
+  extend votar.panel.ofertaElectoralPanel {
+    ofertaElectoralPanelTsx = codeFile "oferta-electoral-panel.tsx" {
+      technology "React / TanStack Query"
+      summary "Pantalla integral de gestión del comicio: listas, categorías, config, oficialización y ciclo de vida"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/lista/components/oferta-electoral-panel.tsx "src/features/eleccion/lista/components/oferta-electoral-panel.tsx"
+      description '''
+        Consolida la gestión de la oferta electoral, escucha eventos WebSocket de ciclo de vida/transacciones on-chain (VOTAR-481) y permite reintentar despliegues fallidos (VOTAR-473).
+
+        ```tsx
+        useEleccionWebSocket({
+          onEleccionPausada: (data) => { if (data.idEleccion === idEleccion) invalidateOferta() },
+          onEleccionReanudada: (data) => { if (data.idEleccion === idEleccion) invalidateOferta() },
+          onTransaccionEnProgreso: (data) => {
+            if (data.idEleccion === idEleccion) setTransaccionEnProgreso(data)
+          },
+        })
+        ```
+      '''
+    }
+
+    listaDetailPanelTsx = codeFile "lista-detail-panel.tsx" {
+      technology "React / TypeScript"
+      summary "Detalle de lista electoral y CRUD de candidatos asociados con bloqueo post-oficialización"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/lista/components/lista-detail-panel.tsx "src/features/eleccion/lista/components/lista-detail-panel.tsx"
+      description '''
+        Lista los candidatos agrupados en una lista electoral, muestra sus campos dinámicos y habilita altas/bajas solo mientras el comicio sea editable.
+
+        ```tsx
+        const RegistrarCandidatoButton = ({ onClick, disabled, bloqueoMotivo, ariaLabel }: RegistrarCandidatoButtonProps) => {
+          const bloqueado = disabled && Boolean(bloqueoMotivo)
+          const button = <Button onClick={onClick} disabled={disabled} aria-label={ariaLabel}>Registrar candidato</Button>
+          if (!bloqueado) return button
+          return <Tooltip><TooltipTrigger asChild><span>{button}</span></TooltipTrigger><TooltipContent>{bloqueoMotivo}</TooltipContent></Tooltip>
+        }
+        ```
+      '''
+    }
+
+    listaApiTs = codeFile "lista-api.ts" {
+      technology "TypeScript / Axios"
+      summary "API CRUD de listas, upload de logos multipart y oficialización on-chain"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/lista/api/lista-api.ts "src/features/eleccion/lista/api/lista-api.ts"
+      description '''
+        Administra listas (`/listas`), subida de logos (`/listas/:id/logo`), mapeo `list_id` y `POST /elecciones/:id/oficializar`.
+
+        ```ts
+        export const oficializarEleccion = async (idEleccion: number): Promise<OficializarResponse> => {
+          const { data } = await apiClient.post<OficializarResponse>(`/elecciones/${idEleccion}/oficializar`)
+          return data
+        }
+
+        export const obtenerEstadoStackOnChain = async (idEleccion: number): Promise<StackOnChainStatus> => {
+          const { data } = await apiClient.get<StackOnChainStatus>(`/elecciones/${idEleccion}/stack-on-chain`)
+          return data
+        }
+        ```
+      '''
+    }
+
+    useOficializarEleccionTs = codeFile "use-oficializar-eleccion.ts" {
+      technology "React / Background Operation"
+      summary "Ejecuta oficialización en segundo plano e informa mapeo list_id y estado de despliegue"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/hooks/use-oficializar-eleccion.ts "src/features/eleccion/hooks/use-oficializar-eleccion.ts"
+      description '''
+        Lanza `oficializarEleccion` mediante `runBackgroundOperation`, invalida las queries de oferta/stack y muestra alerta si el despliegue on-chain quedó pendiente.
+
+        ```ts
+        runBackgroundOperation({
+          loadingMessage: 'Oficializando comicio...',
+          successMessage: (data) =>
+            data.onChainDesplegado
+              ? 'Comicio oficializado'
+              : 'Comicio oficializado — falta desplegar contratos on-chain',
+          operation: () => oficializarEleccion(idEleccion),
+          onSuccess: (data) => {
+            invalidateEleccion()
+            if (!data.onChainDesplegado) onOnChainDeployFailed?.(data)
+          },
+        })
+        ```
+      '''
+    }
+
+    ofertaElectoralPanelTsx -> listaApiTs "CRUD de listas y consulta stack on-chain"
+    ofertaElectoralPanelTsx -> useOficializarEleccionTs "Dispara oficialización en background"
+    ofertaElectoralPanelTsx -> listaDetailPanelTsx "Navega al detalle de candidatos por lista"
+    useOficializarEleccionTs -> listaApiTs "Invoca POST /elecciones/:id/oficializar"
+  }
+
+  extend votar.panel.configDatosCandidatoPanel {
+    configDatosCandidatoPanelTsx = codeFile "configuracion-datos-candidato-panel.tsx" {
+      technology "React / useFieldArray / Zod"
+      summary "Editor de campos dinámicos por comicio (clave, tipo, obligatoriedad) bloqueado si hay candidatos"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/candidato/components/configuracion-datos-candidato-panel.tsx "src/features/eleccion/candidato/components/configuracion-datos-candidato-panel.tsx"
+      description '''
+        Define el esquema dinámico `datosAdicionales` de candidatos soportando tipos `texto`, `numero`, `email`, `url`, `fecha` y `booleano`.
+
+        ```tsx
+        const TIPOS_CAMPO: { value: TipoCampoCandidato; label: string }[] = [
+          { value: 'texto', label: 'Texto' },
+          { value: 'numero', label: 'Número' },
+          { value: 'email', label: 'Email' },
+          { value: 'url', label: 'URL' },
+          { value: 'fecha', label: 'Fecha' },
+          { value: 'booleano', label: 'Verdadero/Falso' },
+        ]
+        ```
+      '''
+    }
+
+    candidatoCamposDinamicosTsx = codeFile "candidato-campos-dinamicos.tsx" {
+      technology "React / react-hook-form"
+      summary "Renderiza dinámicamente los inputs de datosAdicionales en el alta/edición de candidato"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/candidato/components/candidato-campos-dinamicos.tsx "src/features/eleccion/candidato/components/candidato-campos-dinamicos.tsx"
+      description '''
+        Ordena los campos configurados por `orden` y genera checkboxes o inputs tipados vinculados a `datosAdicionales.<clave>`.
+
+        ```tsx
+        export const CandidatoCamposDinamicos = <T extends FieldValues>({ control, campos }: CandidatoCamposDinamicosProps<T>) => {
+          const camposOrdenados = [...campos].sort((a, b) => a.orden - b.orden)
+          if (camposOrdenados.length === 0) return null
+          return (
+            <fieldset>
+              {camposOrdenados.map((campo) => (
+                <FormField key={campo.clave} control={control} name={getFieldName(campo.clave) as Path<T>} /* ... */ />
+              ))}
+            </fieldset>
+          )
+        }
+        ```
+      '''
+    }
+
+    configDatosCandidatoApiTs = codeFile "configuracion-datos-candidato-api.ts" {
+      technology "TypeScript / Axios"
+      summary "GET y PUT /elecciones/:id/configuracion-datos-candidato"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/candidato/api/configuracion-datos-candidato-api.ts "src/features/eleccion/candidato/api/configuracion-datos-candidato-api.ts"
+      description '''
+        Lee y guarda la definición de campos adicionales de candidatos para un comicio.
+
+        ```ts
+        export const guardarConfiguracionDatosCandidato = async (
+          idEleccion: number,
+          input: GuardarConfiguracionInput
+        ): Promise<ConfiguracionDatosCandidatoResponse> => {
+          const { data } = await apiClient.put<ConfiguracionDatosCandidatoResponse>(
+            `/elecciones/${idEleccion}/configuracion-datos-candidato`,
+            input
+          )
+          return data
+        }
+        ```
+      '''
+    }
+
+    configDatosCandidatoPanelTsx -> configDatosCandidatoApiTs "Lee y guarda esquema de campos"
+    configDatosCandidatoPanelTsx -> candidatoCamposDinamicosTsx "El esquema guardado gobierna el formulario de candidato"
+  }
+
+  extend votar.panel.revoteConfigurator {
+    configRevotoPanelTsx = codeFile "configuracion-revoto-panel.tsx" {
+      technology "React / react-hook-form / Zod"
+      summary "Configura maxVotosPorVotante (1..10) e intervalo mínimo derivando permitirVotoMultiple"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/configuracion-comicio/components/configuracion-revoto-panel.tsx "src/features/eleccion/configuracion-comicio/components/configuracion-revoto-panel.tsx"
+      description '''
+        Sincroniza `permitirVotoMultiple = maxVotosPorVotante >= 2`, habilita el cooldown mínimo en segundos cuando hay revoto y bloquea cambios post-oficialización.
+
+        ```tsx
+        useEffect(() => {
+          const enabled = (maxVotosPorVotante ?? 1) >= 2
+          if (form.getValues('permitirVotoMultiple') !== enabled) {
+            form.setValue('permitirVotoMultiple', enabled)
+          }
+        }, [maxVotosPorVotante, form])
+        ```
+      '''
+    }
+
+    configRevotoApiTs = codeFile "configuracion-revoto-api.ts" {
+      technology "TypeScript / Axios"
+      summary "GET y PUT /elecciones/:id/configuracion-revoto"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/configuracion-comicio/api/configuracion-revoto-api.ts "src/features/eleccion/configuracion-comicio/api/configuracion-revoto-api.ts"
+      description '''
+        Persiste y recupera la política `RevoteConfig` off-chain antes de su inyección on-chain al abrir/desplegar.
+
+        ```ts
+        export const guardarConfiguracionRevoto = async (
+          idEleccion: number,
+          input: GuardarConfiguracionRevotoInput
+        ): Promise<ConfiguracionRevoto> => {
+          const { data } = await apiClient.put<ConfiguracionRevoto>(
+            `/elecciones/${idEleccion}/configuracion-revoto`,
+            input
+          )
+          return data
+        }
+        ```
+      '''
+    }
+
+    useConfiguracionRevotoTs = codeFile "use-configuracion-revoto.ts" {
+      technology "TanStack Query"
+      summary "Queries y mutaciones de configuración de voto múltiple"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/configuracion-comicio/hooks/use-configuracion-revoto.ts "src/features/eleccion/configuracion-comicio/hooks/use-configuracion-revoto.ts"
+      description '''
+        Cachea la política de re-voto por `idEleccion` e invalida tras guardar.
+
+        ```ts
+        export const useGuardarConfiguracionRevoto = (idEleccion: number) => {
+          const queryClient = useQueryClient()
+          return useMutation({
+            mutationFn: (input: GuardarConfiguracionRevotoInput) => guardarConfiguracionRevoto(idEleccion, input),
+            onSuccess: async () => {
+              await queryClient.invalidateQueries({ queryKey: configuracionRevotoQueryKey(idEleccion) })
+            },
+          })
+        }
+        ```
+      '''
+    }
+
+    configRevotoPanelTsx -> useConfiguracionRevotoTs "Gestiona estado y guardado de política de revoto"
+    useConfiguracionRevotoTs -> configRevotoApiTs "Llama API configuracion-revoto"
+  }
+
+  extend votar.panel.rootPublisher {
+    padronComicioPageTsx = codeFile "padron-comicio-page.tsx" {
+      technology "React / TanStack Query"
+      summary "Vista de padrón del comicio: resumen, hojas hasheadas, reporte de novedades y botón Publicar Raíz"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/padron/components/padron-comicio-page.tsx "src/features/padron/components/padron-comicio-page.tsx"
+      description '''
+        Muestra el `merkleRoot`, estado de publicación on-chain, tabla paginada de `hashHoja` y confirma la ejecución de `usePublicarMerkle`.
+
+        ```tsx
+        const invalidarPadron = () => {
+          queryClient.invalidateQueries({ queryKey: ['padron-resumen', idEleccion] })
+          queryClient.invalidateQueries({ queryKey: ['padron-merkle', idEleccion] })
+          queryClient.invalidateQueries({ queryKey: ['padron-votantes', idEleccion] })
+          queryClient.invalidateQueries({ queryKey: ['eleccion', idEleccion] })
+        }
+        ```
+      '''
+    }
+
+    usePublicarMerkleTs = codeFile "use-publicar-merkle.ts" {
+      technology "React / Background Operation"
+      summary "Publica raíz Merkle on-chain en segundo plano y ofrece enlace directo a Etherscan (US-335)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/padron/hooks/use-publicar-merkle.ts "src/features/padron/hooks/use-publicar-merkle.ts"
+      description '''
+        Invoca `publicarMerkleOnChain(idEleccion)` y muestra un toast con acceso seguro a la transacción `RootPublished` en Etherscan.
+
+        ```ts
+        runBackgroundOperation({
+          loadingMessage: 'Publicando raíz Merkle on-chain...',
+          successMessage: 'Raíz Merkle publicada on-chain correctamente.',
+          operation: () => publicarMerkleOnChain(idEleccion),
+          onSuccess: (resultado) => {
+            invalidatePadron()
+            const explorerUrl = toSafeNavigationUrl(resultado.explorerUrl)
+            if (explorerUrl) {
+              toast.message('Transacción confirmada en Sepolia', {
+                action: { label: 'Abrir Etherscan', onClick: () => window.open(explorerUrl, '_blank', 'noopener,noreferrer') },
+              })
+            }
+          },
+        })
+        ```
+      '''
+    }
+
+    padronComicioPageTsx -> usePublicarMerkleTs "Dispara publishRoot on-chain desde el panel de padrón"
+  }
+
+  extend votar.panel.documentosComicio {
+    documentosComicioMenuTsx = codeFile "documentos-comicio-menu.tsx" {
+      technology "React / DropdownMenu"
+      summary "Menú unificado de Actas oficiales disponibles según el estado del comicio (VOTAR-374/375)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/components/documentos-comicio-menu.tsx "src/features/eleccion/components/documentos-comicio-menu.tsx"
+      description '''
+        Determina qué actas corresponden al estado actual (`ABIERTA`, `CERRADA`, `ESCRUTADA`, `ARCHIVADA`) y dispara su descarga PDF client-side.
+
+        ```tsx
+        export const DocumentosComicioMenu = ({ idEleccion, estado }: DocumentosComicioMenuProps) => {
+          const documentos = obtenerDocumentosDisponibles(estado)
+          const mutations = useDocumentosComicio()
+          if (documentos.length === 0) return null
+          return (
+            <DropdownMenu>
+              {documentos.map((doc) => (
+                <DropdownMenuItem key={doc.id} onSelect={() => mutations[doc.id].mutate(idEleccion)}>
+                  {doc.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenu>
+          )
+        }
+        ```
+      '''
+    }
+
+    generarActaAperturaPdfTs = codeFile "generar-acta-apertura-pdf.ts" {
+      technology "jsPDF"
+      summary "Genera el PDF del Acta de Apertura en el navegador en modo simple o plantilla personalizada"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/lib/generar-acta-apertura-pdf.ts "src/features/eleccion/lib/generar-acta-apertura-pdf.ts"
+      description '''
+        Compone metadata, datos de apertura, hash del padrón, oferta electoral y verificación criptográfica en un PDF A4 descargable sin persistir archivos en servidor.
+
+        ```ts
+        const padronLines: Array<[string, string]> = [
+          ['Votantes habilitados', String(data.padron.totalVotantesHabilitados)],
+          ['Hash del padrón', data.padron.hashPadron],
+        ]
+        yPos = drawKeyValueRows(doc, padronLines, yPos, contentWidth, { labelWidth: 55 })
+        // ... renderiza plantilla simple o interpolada y ejecuta doc.save(buildActaAperturaFilename(data))
+        ```
+      '''
+    }
+
+    generarActaCierrePdfTs = codeFile "generar-acta-cierre-pdf.ts" {
+      technology "jsPDF"
+      summary "Construye el PDF del Acta de Cierre con escrutinio final y direcciones de contratos (VOTAR-375)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/lib/generar-acta-cierre-pdf.ts "src/features/eleccion/lib/generar-acta-cierre-pdf.ts"
+      description '''
+        Arma el documento `jsPDF` sin descargarlo de inmediato para que `use-generar-acta-cierre` calcule el SHA-256 de sus bytes y lo registre en Audit Log antes de entregarlo.
+
+        ```ts
+        const verificacionLines: Array<[string, string]> = [
+          ['Raíz de Merkle', data.merkleRoot.hash],
+          ['Anclada on-chain', data.merkleRoot.publicado ? 'Sí' : 'No'],
+          ['Red', `${data.red} (chainId ${data.chainId})`],
+          ['Contrato de escrutinio (AuditView)', data.contratos.auditView.direccion],
+          ['Contrato Ballot', data.contratos.ballot.direccion],
+          ['Contrato VoteRegistry', data.contratos.voteRegistry.direccion],
+        ]
+        ```
+      '''
+    }
+
+    useArchivarEleccionTs = codeFile "use-archivar-eleccion.ts" {
+      technology "TanStack Query"
+      summary "Mutación de archivado lógico off-chain CERRADA -> ARCHIVADA (VOTAR-322)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/hooks/use-archivar-eleccion.ts "src/features/eleccion/hooks/use-archivar-eleccion.ts"
+      description '''
+        Invoca `archivarEleccion(idEleccion)` e invalida las listas de comicios sin emitir transacciones on-chain.
+
+        ```ts
+        export const useArchivarEleccion = (idEleccion: number) => {
+          const queryClient = useQueryClient()
+          return useMutation({
+            mutationFn: () => archivarEleccion(idEleccion),
+            onSuccess: () => {
+              toast.success('Comicio archivado correctamente.')
+              queryClient.invalidateQueries({ queryKey: ['elecciones'] })
+              queryClient.invalidateQueries({ queryKey: ['eleccion', idEleccion] })
+            },
+          })
+        }
+        ```
+      '''
+    }
+
+    documentosComicioMenuTsx -> generarActaAperturaPdfTs "Genera Acta de Apertura PDF client-side"
+    documentosComicioMenuTsx -> generarActaCierrePdfTs "Construye Acta de Cierre PDF client-side"
+  }
+
+  extend votar.panel.pausaComicioPanel {
+    pausarComicioDialogTsx = codeFile "pausar-comicio-dialog.tsx" {
+      technology "React / Dialog"
+      summary "Diálogo de solicitud/confirmación n-of-m para pausa de emergencia con justificación (VOTAR-347)"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/components/pausar-comicio-dialog.tsx "src/features/eleccion/components/pausar-comicio-dialog.tsx"
+      description '''
+        Consulta `/pausar/estado` al abrirse para mostrar confirmaciones `PAUSER_ROLE` acumuladas y exige justificación mínima de 10 caracteres.
+
+        ```tsx
+        const { data: estadoPendiente } = useQuery({
+          queryKey: ['solicitud-pausa', idEleccion],
+          queryFn: () => obtenerEstadoPausa(idEleccion),
+          enabled: open,
+        })
+        const isConfirmDisabled = isRunning || razon.trim().length < 10
+        ```
+      '''
+    }
+
+    reanudarComicioDialogTsx = codeFile "reanudar-comicio-dialog.tsx" {
+      technology "React / Dialog"
+      summary "Diálogo de solicitud/confirmación n-of-m para reanudar un comicio pausado"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/components/reanudar-comicio-dialog.tsx "src/features/eleccion/components/reanudar-comicio-dialog.tsx"
+      description '''
+        Muestra el progreso de confirmaciones `PAUSER` (`confirmaciones/requeridas`) y registra la justificación antes de ejecutar `unpause()` on-chain.
+
+        ```tsx
+        const yaHaySolicitud =
+          estadoPendiente?.tipo === 'REANUDAR' && estadoPendiente.confirmaciones > 0
+        const handleConfirm = () => {
+          onOpenChange(false)
+          runInBackground(razon)
+          setRazon('')
+        }
+        ```
+      '''
+    }
+
+    usePausarEleccionTs = codeFile "use-pausar-eleccion.ts" {
+      technology "React / Background Operation"
+      summary "Ejecuta confirmación de pausa en segundo plano e informa progreso n-of-m"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/hooks/use-pausar-eleccion.ts "src/features/eleccion/hooks/use-pausar-eleccion.ts"
+      description '''
+        Informa si la confirmación quedó pendiente de otra autoridad `PAUSER` o si el circuito breaker ya se ejecutó on-chain.
+
+        ```ts
+        runBackgroundOperation({
+          loadingMessage: 'Procesando confirmación de pausa...',
+          successMessage: (estado) =>
+            estado?.ejecutada
+              ? 'Comicio pausado correctamente.'
+              : `Confirmación registrada (${estado?.confirmaciones}/${estado?.requeridas}). Falta que otra autoridad PAUSER confirme.`,
+          operation: () => pausarEleccion(idEleccion, razon),
+          onSuccess: invalidatePausa,
+        })
+        ```
+      '''
+    }
+
+    useReanudarEleccionTs = codeFile "use-reanudar-eleccion.ts" {
+      technology "React / Background Operation"
+      summary "Ejecuta confirmación de reanudación en segundo plano e invalida estado del comicio"
+      link https://github.com/PFISI-Votar/front/blob/dev/src/features/eleccion/hooks/use-reanudar-eleccion.ts "src/features/eleccion/hooks/use-reanudar-eleccion.ts"
+      description '''
+        Despacha `reanudarEleccion(idEleccion, razon)` en background e invalida queries de elección y solicitud de pausa.
+
+        ```ts
+        runBackgroundOperation({
+          loadingMessage: 'Procesando confirmación de reanudación...',
+          successMessage: (estado) =>
+            estado?.ejecutada
+              ? 'Comicio reanudado correctamente.'
+              : `Confirmación registrada (${estado?.confirmaciones}/${estado?.requeridas}). Falta que otra autoridad PAUSER confirme.`,
+          operation: () => reanudarEleccion(idEleccion, razon),
+          onSuccess: invalidatePausa,
+        })
+        ```
+      '''
+    }
+
+    pausarComicioDialogTsx -> usePausarEleccionTs "Envía solicitud/confirmación de pausa"
+    reanudarComicioDialogTsx -> useReanudarEleccionTs "Envía solicitud/confirmación de reanudación"
+  }
+}
+
+views 'Nivel 4 — Código / Panel de Administración' {
+  view panel_adminAuth_code of votar.panel.adminAuth {
+    title "Módulo de Autenticación admin"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_voterManager_code of votar.panel.voterManager {
+    title "Cargador de Padrón"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_electionConfig_code of votar.panel.electionConfig {
+    title "Configurador de Comicios"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_popupAlertaConfig_code of votar.panel.popupAlertaConfig {
+    title "Configurador de Advertencia BUD"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_ofertaElectoralPanel_code of votar.panel.ofertaElectoralPanel {
+    title "Gestor de Oferta Electoral"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_configDatosCandidatoPanel_code of votar.panel.configDatosCandidatoPanel {
+    title "Configurador Datos Candidato"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_revoteConfigurator_code of votar.panel.revoteConfigurator {
+    title "Configurador de Voto Múltiple"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_rootPublisher_code of votar.panel.rootPublisher {
+    title "Publicador de Raíz Merkle"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_documentosComicio_code of votar.panel.documentosComicio {
+    title "Menú Documentos del Comicio"
+    include *
+    autoLayout TopBottom
+  }
+
+  view panel_pausaComicioPanel_code of votar.panel.pausaComicioPanel {
+    title "Control de Pausa de Emergencia"
+    include *
+    autoLayout TopBottom
+  }
+}
