@@ -3,7 +3,7 @@ model {
     hydrateSecretsTs = codeFile "hydrate-secrets.ts" {
       technology "Node.js pre-bootstrap"
       summary "Hidrata secretos del vault sobre process.env antes de NestFactory y rechaza env en producción"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/hydrate-secrets.ts "src/vault/hydrate-secrets.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/vault/hydrate-secrets.ts "src/vault/hydrate-secrets.ts"
       description '''
         Se ejecuta en `main.ts` antes de crear el contenedor NestJS. En producción (`DEVELOPMENT=false`) exige `SECRETS_VAULT_PROVIDER=encrypted-file|kms` y rechaza claves clasificadas presentes en `.env`.
 
@@ -28,7 +28,7 @@ model {
     vaultServiceTs = codeFile "vault.service.ts" {
       technology "NestJS Injectable"
       summary "Provee lectura tipada de secretos ya hidratados para relayer, validador y faucet"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/vault.service.ts "src/vault/vault.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/vault/vault.service.ts "src/vault/vault.service.ts"
       description '''
         Expone `getSecret(name)` sobre `ConfigService` después de la hidratación previa al bootstrap.
 
@@ -49,7 +49,7 @@ model {
     vaultCryptoTs = codeFile "vault-crypto.ts" {
       technology "AES-256-GCM / scrypt / KMS"
       summary "Cifrado/descifrado de encrypted-file (scrypt + AES-256-GCM) y sobre KMS software/HTTP"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/vault-crypto.ts "src/vault/vault-crypto.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/vault/vault-crypto.ts "src/vault/vault-crypto.ts"
       description '''
         Implementa `sealEncryptedFile`, `openEncryptedFile` y `openKmsEnvelope` para sellar y abrir claves operativas fuera de `.env`.
 
@@ -66,7 +66,7 @@ model {
     classifiedSecretsTs = codeFile "classified-secrets.ts" {
       technology "TypeScript"
       summary "Catálogo de las 6 claves clasificadas que no pueden residir en .env en producción (VOTAR-497)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/vault/classified-secrets.ts "src/vault/classified-secrets.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/vault/classified-secrets.ts "src/vault/classified-secrets.ts"
       description '''
         Enumera las llaves críticas protegidas por el vault.
 
@@ -92,7 +92,7 @@ model {
     failoverJsonRpcProviderTs = codeFile "failover-json-rpc.provider.ts" {
       technology "ethers v6 JsonRpcApiProvider"
       summary "Provider ethers con caché selectiva y rotación automática entre endpoints RPC"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/failover-json-rpc.provider.ts "src/blockchain/rpc/failover-json-rpc.provider.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/rpc/failover-json-rpc.provider.ts "src/blockchain/rpc/failover-json-rpc.provider.ts"
       description '''
         Intercepta `_send`: resuelve lecturas unitarias mediante `RpcResponseCache` y delega cache misses a `sendJsonRpcWithFailover`.
 
@@ -114,7 +114,7 @@ model {
     rpcFailoverSenderTs = codeFile "rpc-failover.sender.ts" {
       technology "TypeScript / JSON-RPC"
       summary "Rotación ante 429/-32005/timeout, validación de block skew y retry con backoff+jitter (VOTAR-515)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/rpc-failover.sender.ts "src/blockchain/rpc/rpc-failover.sender.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/rpc/rpc-failover.sender.ts "src/blockchain/rpc/rpc-failover.sender.ts"
       description '''
         Detecta rate-limiting JSON-RPC (`-32005` / `429`), verifica altura de bloque del proveedor secundario contra `RPC_MAX_BLOCK_SKEW` y reintenta tras agotar todos los nodos.
 
@@ -134,7 +134,7 @@ model {
     rpcProviderFactoryTs = codeFile "rpc-provider.factory.ts" {
       technology "NestJS Factory"
       summary "Construye y cachea FailoverJsonRpcProvider a partir de SEPOLIA_RPC_URL + fallback URLs"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/rpc-provider.factory.ts "src/blockchain/rpc/rpc-provider.factory.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/rpc/rpc-provider.factory.ts "src/blockchain/rpc/rpc-provider.factory.ts"
       description '''
         Exige HTTPS salvo loopback, inyecta headers de Cloudflare Access solo al primario y activa retry + `RpcResponseCache`.
 
@@ -159,7 +159,7 @@ model {
     rpcResponseCacheTs = codeFile "rpc-response-cache.ts" {
       technology "In-Memory Map / JSON-RPC Cache"
       summary "Cachea chainId, blockNumber y lecturas fijadas a bloque; coalesce inflight y respeta finalityDepth"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/rpc/rpc-response-cache.ts "src/blockchain/rpc/rpc-response-cache.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/rpc/rpc-response-cache.ts "src/blockchain/rpc/rpc-response-cache.ts"
       description '''
         Evita cachear escrituras o `eth_call latest`, asigna TTL corto cerca del head y promueve a inmutable solo cuando el bloque supera `finalityDepth` ante posibles reorgs.
 
@@ -189,7 +189,7 @@ model {
     eleccionGatewayTs = codeFile "eleccion.gateway.ts" {
       technology "NestJS WebSocket / Socket.IO"
       summary "Mantiene sala pública de avisos y sala de resultados protegida por visibilidad (VOTAR-518)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/gateways/eleccion.gateway.ts "src/eleccion/gateways/eleccion.gateway.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/gateways/eleccion.gateway.ts "src/eleccion/gateways/eleccion.gateway.ts"
       description '''
         En `dashboard:subscribe` une al cliente a `avisoRoomName` siempre y solo lo une a la sala de resultados si la autoridad habilitó esa sección.
 
@@ -210,7 +210,7 @@ model {
     escrutinioPollerServiceTs = codeFile "escrutinio-poller.service.ts" {
       technology "NestJS Interval Poller (4s)"
       summary "Poller único por proceso que detecta cambios de tallies y emite eventos WS al dashboard"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/escrutinio/services/escrutinio-poller.service.ts "src/escrutinio/services/escrutinio-poller.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/escrutinio/services/escrutinio-poller.service.ts "src/escrutinio/services/escrutinio-poller.service.ts"
       description '''
         Cada 4s consulta `refreshAndDetectChange` para comicios activos; si cambió el fingerprint, emite `dashboard:actualizado` y `resultados:actualizados`.
 
@@ -235,7 +235,7 @@ model {
     serverMetricsMiddlewareTs = codeFile "server-metrics.middleware.ts" {
       technology "Express Middleware / hrtime.bigint"
       summary "Mide requests, errores 5xx, latencia avg/max y memoria RSS/heap por ventana sin PII (VOTAR-512)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/common/middleware/server-metrics.middleware.ts "src/common/middleware/server-metrics.middleware.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/common/middleware/server-metrics.middleware.ts "src/common/middleware/server-metrics.middleware.ts"
       description '''
         Registra eventos `finish` y `close` (requests abortados) con `process.hrtime.bigint()` y emite JSON agregado en cada intervalo.
 
@@ -265,7 +265,7 @@ model {
     faucetServiceTs = codeFile "faucet.service.ts" {
       technology "ethers v6 Wallet / MailService"
       summary "Recarga TEST_WALLET_ADDRESSES desde FAUCET_MASTER si balance < 0.1 ETH y alerta por mail (VOTAR-387)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/faucet/services/faucet.service.ts "src/faucet/services/faucet.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/faucet/services/faucet.service.ts "src/faucet/services/faucet.service.ts"
       description '''
         Itera sobre las billeteras operativas configuradas, transfiere fondos cuando caen bajo `FAUCET_MIN_BALANCE_ETH` y consolida una única alerta por correo si el master se queda sin saldo.
 
@@ -288,7 +288,7 @@ model {
     faucetSchedulerTs = codeFile "faucet-recarga.scheduler.ts" {
       technology "NestJS Scheduler (24h)"
       summary "Ejecución diaria controlada por FAUCET_ENABLED para evitar colisiones de nonce multi-instancia"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/faucet/services/faucet-recarga.scheduler.ts "src/faucet/services/faucet-recarga.scheduler.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/faucet/services/faucet-recarga.scheduler.ts "src/faucet/services/faucet-recarga.scheduler.ts"
       description '''
         Ejecuta chequeo al iniciar y cada 24 horas si `FAUCET_ENABLED=true`, evitando solapamientos con `isRunning`.
 
@@ -309,7 +309,7 @@ model {
     backupServiceTs = codeFile "backup.service.ts" {
       technology "pg_dump / libpq TLS / AES-256-GCM"
       summary "Ejecuta pg_dump con TLS, verifica integridad SHA-256, replica a offsite y poda retención (VOTAR-388)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/services/backup.service.ts "src/backups/services/backup.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/backups/services/backup.service.ts "src/backups/services/backup.service.ts"
       description '''
         Inyecta las mismas variables `libpq` TLS (`buildLibpqSslEnv`) que usa TypeORM y valida `looksEncrypted` + `.sha256` tras cada volcado.
 
@@ -329,7 +329,7 @@ model {
     backupCryptoTs = codeFile "backup.crypto.ts" {
       technology "Node Crypto AES-256-GCM + scrypt"
       summary "Cifra y descifra volcados con cabecera MAGIC(8) | IV(12) | AUTH_TAG(16) | CIPHERTEXT"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/backup.crypto.ts "src/backups/backup.crypto.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/backups/backup.crypto.ts "src/backups/backup.crypto.ts"
       description '''
         Deriva clave de 256 bits vía `scryptSync` (o 64 hex) y autentica todo el payload con AES-256-GCM.
 
@@ -348,7 +348,7 @@ model {
     backupRetentionTs = codeFile "backup.retention.ts" {
       technology "TypeScript"
       summary "Selecciona respaldos expirados (>= retentionDays) y calcula ventana de baja carga"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/backup.retention.ts "src/backups/backup.retention.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/backups/backup.retention.ts "src/backups/backup.retention.ts"
       description '''
         Filtra archivos `*.dump.enc` vencidos según `mtimeMs` y calcula el próximo disparo a `BACKUP_HOUR`.
 
@@ -364,7 +364,7 @@ model {
     backupSchedulerTs = codeFile "backup.scheduler.ts" {
       technology "NestJS Scheduler (24h)"
       summary "Programa corrida diaria en BACKUP_HOUR cuando BACKUP_ENABLED=true"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/backups/services/backup.scheduler.ts "src/backups/services/backup.scheduler.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/backups/services/backup.scheduler.ts "src/backups/services/backup.scheduler.ts"
       description '''
         Espera hasta la hora de baja carga (`msUntilNextBackupHour`) y luego repite cada 24 horas.
 
@@ -387,7 +387,7 @@ model {
     electoralImageServiceTs = codeFile "electoral-image.service.ts" {
       technology "NestJS / Sharp / Magic Bytes"
       summary "Valida magic bytes PNG/JPEG anti-spoofing, optimiza a WebP y guarda bytea en Postgres (VOTAR-466)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/common/images/electoral-image.service.ts "src/common/images/electoral-image.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/common/images/electoral-image.service.ts "src/common/images/electoral-image.service.ts"
       description '''
         Reemplaza `/uploads` en disco para sobrevivir recreación de contenedores: valida formato real, redimensiona con Sharp y prueba calidades WebP `[80, 70, 60, 50]` hasta ajustar el presupuesto de tamaño.
 
@@ -410,7 +410,7 @@ model {
     electoralImageControllerTs = codeFile "electoral-image.controller.ts" {
       technology "NestJS / StreamableFile / ETag"
       summary "GET /imagenes/:idImagen público con ETag SHA-256 y Cache-Control immutable (1 año)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/common/images/electoral-image.controller.ts "src/common/images/electoral-image.controller.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/common/images/electoral-image.controller.ts "src/common/images/electoral-image.controller.ts"
       description '''
         Sirve los bytes WebP desde PostgreSQL con soporte `304 Not Modified` vía `If-None-Match`.
 
@@ -427,7 +427,7 @@ model {
     imagenElectoralEntityTs = codeFile "imagen-electoral.entity.ts" {
       technology "TypeORM Entity (bytea)"
       summary "Entidad imagen_electoral con contenido bytea (select: false) y checksum_sha256"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/common/images/entities/imagen-electoral.entity.ts "src/common/images/entities/imagen-electoral.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/common/images/entities/imagen-electoral.entity.ts "src/common/images/entities/imagen-electoral.entity.ts"
       description '''
         Aísla los bytes binarios del resto de entidades de dominio usando `select: false`.
 
@@ -451,7 +451,7 @@ model {
     transaccionBlockchainServiceTs = codeFile "transaccion-blockchain.service.ts" {
       technology "NestJS / TypeORM"
       summary "Indexa txs de forma idempotente (1x getTransactionReceipt) en tabla append-only (VOTAR-373)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/services/transaccion-blockchain.service.ts "src/blockchain/services/transaccion-blockchain.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/services/transaccion-blockchain.service.ts "src/blockchain/services/transaccion-blockchain.service.ts"
       description '''
         Evita `eth_getLogs`: verifica `SignedVoteCast` o eventos admin mediante `parseElectionTransactionAuditEntry` y guarda el registro público sin `nullifier` ni identidad.
 
@@ -470,7 +470,7 @@ model {
     transaccionesPublicServiceTs = codeFile "transacciones-public.service.ts" {
       technology "NestJS Service"
       summary "Sirve el historial cronológico público leyendo desde PostgreSQL sin RPC en lectura"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/dashboard-publico/services/transacciones-public.service.ts "src/dashboard-publico/services/transacciones-public.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/dashboard-publico/services/transacciones-public.service.ts "src/dashboard-publico/services/transacciones-public.service.ts"
       description '''
         Combina estado de congelamiento del comicio con la lista ordenada de `TransaccionBlockchainService`.
 
@@ -488,7 +488,7 @@ model {
     databaseConfigTs = codeFile "database.config.ts" {
       technology "TypeORM / PostgreSQL"
       summary "Configura TypeORM con rol restringido votar_app, TLS fail-closed y AuditLogImmutabilitySubscriber"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/config/database.config.ts "src/config/database.config.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/config/database.config.ts "src/config/database.config.ts"
       description '''
         Separa usuario runtime (`DB_APP_USERNAME`) del superusuario de migraciones, desactiva `synchronize` y aplica `resolveDatabaseSsl`.
 
@@ -509,7 +509,7 @@ model {
     databaseSslConfigTs = codeFile "database-ssl.config.ts" {
       technology "Node TLS (verify-ca / verify-full)"
       summary "Política TLS compartida (TypeORM, migraciones y pg_dump) fail-closed en producción (VOTAR-498)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/config/database-ssl.config.ts "src/config/database-ssl.config.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/config/database-ssl.config.ts "src/config/database-ssl.config.ts"
       description '''
         Rechaza `DB_SSL_MODE=disable|require` en producción (`DEVELOPMENT=false`) y exige certificado CA (`verify-ca`/`verify-full`).
 
@@ -529,7 +529,7 @@ model {
     encryptedColumnTransformerTs = codeFile "encrypted-column.transformer.ts" {
       technology "TypeORM ValueTransformer / AES-256-GCM"
       summary "Cifra al escribir y descifra al leer columnas sensibles en reposo (totp_secret, refresh email/nombre)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/common/crypto/encrypted-column.transformer.ts "src/common/crypto/encrypted-column.transformer.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/common/crypto/encrypted-column.transformer.ts "src/common/crypto/encrypted-column.transformer.ts"
       description '''
         Aplica cifrado transparente `enc:v1:` cuando `DB_ENCRYPTION_KEY` está configurada, tolerando lectura de valores legacy en transición.
 
@@ -553,7 +553,7 @@ model {
     dataSourceTs = codeFile "data-source.ts" {
       technology "TypeORM CLI DataSource"
       summary "DataSource de migraciones con idéntica política TLS y synchronize: false"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/database/data-source.ts "src/database/data-source.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/database/data-source.ts "src/database/data-source.ts"
       description '''
         Usa `resolveDatabaseSsl` directamente sobre `process.env` para ejecutar migraciones TypeORM sobre canales cifrados.
 

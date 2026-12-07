@@ -3,7 +3,7 @@ model {
     votoModuleTs = codeFile "voto.module.ts" {
       technology "NestJS Module"
       summary "Ensambla VotoController, BudPublicController, ReciboPublicController, VotoService y RevotePolicyService"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/voto/voto.module.ts "src/voto/voto.module.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/voto/voto.module.ts "src/voto/voto.module.ts"
       description '''
         Agrupa la capa HTTP de votación off-chain sin persistir ninguna tabla puente identidad-voto.
 
@@ -22,7 +22,7 @@ model {
     votoControllerTs = codeFile "voto.controller.ts" {
       technology "NestJS Controller / VoterJwtAuthGuard"
       summary "Endpoints autenticados de votante: boleta-digital, merkle-proof, estado-revoto y consumo"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/voto/controllers/voto.controller.ts "src/voto/controllers/voto.controller.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/voto/controllers/voto.controller.ts "src/voto/controllers/voto.controller.ts"
       description '''
         Exige `VoterJwtAuthGuard` + `Roles(JwtRole.VOTER)` + `VoterElectionGuard`; no expone endpoint de confirmación de voto off-chain (VOTAR-379).
 
@@ -48,7 +48,7 @@ model {
     budPublicControllerTs = codeFile "bud-public.controller.ts" {
       technology "NestJS Controller (sin JWT)"
       summary "Endpoints públicos BUD: configuracion-bud, oferta-oficializada, emitido-anonimo y transaccion-publica"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/voto/controllers/bud-public.controller.ts "src/voto/controllers/bud-public.controller.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/voto/controllers/bud-public.controller.ts "src/voto/controllers/bud-public.controller.ts"
       description '''
         Recibe eventos anónimos sin cookie ni JWT (`emitido-anonimo` sin body ni txHash, `transaccion-publica` solo con `txHash`).
 
@@ -69,7 +69,7 @@ model {
     votoServiceTs = codeFile "voto.service.ts" {
       technology "NestJS Service"
       summary "Sirve boleta/config BUD, responde HTTP 410 Gone post-cierre (VOTAR-321) y registra tx pública"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/voto/services/voto.service.ts "src/voto/services/voto.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/voto/services/voto.service.ts "src/voto/services/voto.service.ts"
       description '''
         Valida que el comicio esté `ABIERTA` (devolviendo `410 Gone` si cerró), incluye `popupAlerta` y visibilidad del dashboard en `configuracion-bud` y resuelve la dirección del `BallotContract`.
 
@@ -96,7 +96,7 @@ model {
     revotePolicyServiceTs = codeFile "revote-policy.service.ts" {
       technology "NestJS / TypeORM Pessimistic Lock"
       summary "Controla cuota de re-voto y cooldown off-chain (HTTP 429) con sincronización idempotente (VOTAR-451)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/voto/services/revote-policy.service.ts "src/voto/services/revote-policy.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/voto/services/revote-policy.service.ts "src/voto/services/revote-policy.service.ts"
       description '''
         Usa `pessimistic_write` sobre `registro_intento_sufragio`, soporta `votosObjetivo` idempotente para no duplicar conteos tras recarga y aplica gate temporal basado en reloj del servidor.
 
@@ -122,7 +122,7 @@ model {
     registroIntentoEntityTs = codeFile "registro-intento-sufragio.entity.ts" {
       technology "TypeORM Entity"
       summary "Tabla registro_intento_sufragio: contador de emisiones por clave_intento opaca sin preferencia"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/voto/entities/registro-intento-sufragio.entity.ts "src/voto/entities/registro-intento-sufragio.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/voto/entities/registro-intento-sufragio.entity.ts "src/voto/entities/registro-intento-sufragio.entity.ts"
       description '''
         Persiste `(id_eleccion, clave_intento)` única, `votos_consumidos` y `ultimo_intento_at` respetando el invariante VOTAR-379.
 
@@ -147,7 +147,7 @@ model {
     parsePadronUtilTs = codeFile "parse-padron-archivo.util.ts" {
       technology "csv-parse / xlsx / Magic Bytes"
       summary "Valida magic bytes (XLSX/XLS/CSV anti-spoofing VOTAR-490) y extrae filas de identidad"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/utils/parse-padron-archivo.util.ts "src/padron/utils/parse-padron-archivo.util.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/utils/parse-padron-archivo.util.ts "src/padron/utils/parse-padron-archivo.util.ts"
       description '''
         Inspecciona encabezados binarios (`xl/workbook.xml`, `Workbook`) y rechaza archivos disfrazados antes de extraer columnas `dni` / `email`.
 
@@ -163,7 +163,7 @@ model {
     keccakUtilTs = codeFile "keccak.util.ts" {
       technology "js-sha3"
       summary "Normaliza DNI/email y genera el hash Keccak-256 de 64 hex sin persistir PII en claro"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/utils/keccak.util.ts "src/padron/utils/keccak.util.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/utils/keccak.util.ts "src/padron/utils/keccak.util.ts"
       description '''
         Calcula la hoja canónica según `CriterioHashPadron` (`DNI`, `EMAIL` o `DNI_Y_EMAIL`).
 
@@ -186,7 +186,7 @@ model {
     padronEligibilityServiceTs = codeFile "padron-eligibility.service.ts" {
       technology "NestJS / TypeORM"
       summary "Verifica si hashHoja pertenece al padrón del comicio sin exponer datos personales"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/services/padron-eligibility.service.ts "src/padron/services/padron-eligibility.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/services/padron-eligibility.service.ts "src/padron/services/padron-eligibility.service.ts"
       description '''
         Consulta `padron_votante` por `(idEleccion, hashHoja)` tanto durante el login como en la emisión de credenciales de validación.
 
@@ -213,7 +213,7 @@ model {
     credencialValidacionDecoupleTs = codeFile "credencial-validacion.service.ts (desvinculación)" {
       technology "NestJS / Commit-Reveal / k-anonimato"
       summary "Separa commit (Fase 1 autenticada) de secreto (Fase 2 anónima) sin relación entre tablas"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/entidad-firmas/services/credencial-validacion.service.ts "src/entidad-firmas/services/credencial-validacion.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/entidad-firmas/services/credencial-validacion.service.ts "src/entidad-firmas/services/credencial-validacion.service.ts"
       description '''
         Escribe `commitCredencial` y el contador `EmisionCredencial` (`hashHoja`) en operaciones independientes y redondea timestamps a buckets de 5 minutos (`bucket5min`).
 
@@ -234,7 +234,7 @@ model {
     padronProofDecoupleTs = codeFile "padron.service.ts (solicitarMerkleProof)" {
       technology "NestJS / Merkle"
       summary "Entrega Merkle Proof on-demand al votante autenticado sin persistir pruebas ni selección"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/padron.service.ts "src/padron/padron.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/padron.service.ts "src/padron/padron.service.ts"
       description '''
         Reconstruye el proof desde `merkle_tree.tree_dump` en memoria exclusivamente durante la petición autenticada del votante.
 
@@ -252,7 +252,7 @@ model {
     desvinculacionSpecTs = codeFile "desvinculacion-identidad.spec.ts" {
       technology "Jest / TypeORM Metadata Assertions"
       summary "Suite que verifica en CI la ausencia de tabla puente o columnas que unan identidad y voto"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/voto/desvinculacion-identidad.spec.ts "src/voto/desvinculacion-identidad.spec.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/voto/desvinculacion-identidad.spec.ts "src/voto/desvinculacion-identidad.spec.ts"
       description '''
         Aserta sobre el metadata de TypeORM que no existen `voto_confirmacion`, `votante_hash`, `payload_hash`, ni FKs entre `CredencialValidacion`, `EmisionCredencial` y `RelayerCapacidad`.
 
@@ -276,7 +276,7 @@ model {
     merkleBuilderServiceTs = codeFile "merkle-builder.service.ts" {
       technology "@openzeppelin/merkle-tree"
       summary "Construye StandardMerkleTree Keccak-256 determinístico y calcula proofs on-demand desde treeDump"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/services/merkle-builder.service.ts "src/padron/services/merkle-builder.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/services/merkle-builder.service.ts "src/padron/services/merkle-builder.service.ts"
       description '''
         Ordena lexicográficamente las hojas `['bytes32']`, genera la raíz compatibilizada con `MerkleProof.sol` de OpenZeppelin v5 y expone `getProof` y `verifyProof`.
 
@@ -299,7 +299,7 @@ model {
     merkleUtilTs = codeFile "merkle.util.ts" {
       technology "TypeScript"
       summary "Convierte hashes de 64 hex entre formato bytes32 (0x...) y almacenamiento compacto"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/utils/merkle.util.ts "src/padron/utils/merkle.util.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/utils/merkle.util.ts "src/padron/utils/merkle.util.ts"
       description '''
         Valida longitud de 64 caracteres hexadecimales antes de construir o verificar hojas `bytes32`.
 
@@ -322,7 +322,7 @@ model {
     blockchainServicePublishTs = codeFile "blockchain.service.ts (publishMerkleRoot)" {
       technology "ethers v6 / MerkleRootStore"
       summary "Firma y envía publishRoot(electionId, merkleRoot) a Sepolia con MERKLE_UPDATER_ROLE"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/blockchain.service.ts "src/blockchain/blockchain.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/blockchain.service.ts "src/blockchain/blockchain.service.ts"
       description '''
         Instancia `MerkleRootStore` con la wallet operativa y espera confirmación de bloque antes de indexar `RootPublished`.
 
@@ -341,7 +341,7 @@ model {
     padronServicePublishTs = codeFile "padron.service.ts (publicarMerkleOnChain)" {
       technology "NestJS Service"
       summary "Valida estado del comicio/árbol, delega publishMerkleRoot y marca MERKLE_TREE PUBLICADO_ON_CHAIN"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/padron.service.ts "src/padron/padron.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/padron.service.ts "src/padron/padron.service.ts"
       description '''
         Impide publicar si el comicio ya abrió o si la raíz ya fue publicada, persiste `txHash` y emite `eleccion:merkle-publicado` por WebSocket.
 
@@ -361,7 +361,7 @@ model {
     entidadFirmasControllerTs = codeFile "entidad-firmas.controller.ts" {
       technology "NestJS / VoterJwtAuthGuard"
       summary "FASE 1 autenticada: POST /elecciones/:id/validacion/credencial { commit }"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/entidad-firmas/controllers/entidad-firmas.controller.ts "src/entidad-firmas/controllers/entidad-firmas.controller.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/entidad-firmas/controllers/entidad-firmas.controller.ts "src/entidad-firmas/controllers/entidad-firmas.controller.ts"
       description '''
         Valida JWT de votante y registra `commit = keccak256(secreto)` sin recibir la selección del voto.
 
@@ -378,7 +378,7 @@ model {
     entidadFirmasPublicControllerTs = codeFile "entidad-firmas-public.controller.ts" {
       technology "NestJS Controller (sin JWT)"
       summary "FASE 2 anónima: POST /validacion/elecciones/:id/firma y GET /validacion/clave-publica"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/entidad-firmas/controllers/entidad-firmas-public.controller.ts "src/entidad-firmas/controllers/entidad-firmas-public.controller.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/entidad-firmas/controllers/entidad-firmas-public.controller.ts "src/entidad-firmas/controllers/entidad-firmas-public.controller.ts"
       description '''
         Recibe `{ secreto, payload }` sin cookies ni sesión para emitir la firma institucional EIP-712 (Blind Signing, VOTAR-377).
 
@@ -394,7 +394,7 @@ model {
     entidadFirmasServiceTs = codeFile "entidad-firmas.service.ts" {
       technology "NestJS Service"
       summary "Consume atómicamente el secreto, firma payload EIP-712 y registra auditoría anónima"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/entidad-firmas/services/entidad-firmas.service.ts "src/entidad-firmas/services/entidad-firmas.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/entidad-firmas/services/entidad-firmas.service.ts "src/entidad-firmas/services/entidad-firmas.service.ts"
       description '''
         Usa patrón consume-first (con rollback si falla la firma) para evitar doble emisión concurrente con el mismo secreto.
 
@@ -415,7 +415,7 @@ model {
     firmaInstitucionalServiceTs = codeFile "firma-institucional.service.ts" {
       technology "ethers v6 Wallet / EIP-712"
       summary "Firma Validation con VALIDATOR_PRIVATE_KEY (aislada de PRIVATE_KEY) atada al BallotContract"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/entidad-firmas/services/firma-institucional.service.ts "src/entidad-firmas/services/firma-institucional.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/entidad-firmas/services/firma-institucional.service.ts "src/entidad-firmas/services/firma-institucional.service.ts"
       description '''
         Obtiene el `verifyingContract` (`BallotContract`) del comicio y firma el mensaje `Validation` con la clave dedicada del Tercero de Confianza.
 
@@ -434,7 +434,7 @@ model {
     validationTypedDataTs = codeFile "validation-typed-data.ts" {
       technology "ethers TypedData"
       summary "Esquema EIP-712 Validation (version '2') idéntico a BallotContract.VALIDATION_TYPEHASH"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/entidad-firmas/lib/validation-typed-data.ts "src/entidad-firmas/lib/validation-typed-data.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/entidad-firmas/lib/validation-typed-data.ts "src/entidad-firmas/lib/validation-typed-data.ts"
       description '''
         Ata `expectedSigner` del votante sin incluir `voterLeaf` en la firma institucional.
 
@@ -462,7 +462,7 @@ model {
     relayerControllerTs = codeFile "relayer.controller.ts" {
       technology "NestJS Controller"
       summary "POST /relayer/autorizacion (JWT votante) y POST /relayer/cast (anónimo sin cookie — VOTAR-497)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/relayer/relayer.controller.ts "src/relayer/relayer.controller.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/relayer/relayer.controller.ts "src/relayer/relayer.controller.ts"
       description '''
         Separa la autorización autenticada de capacidad de gas respecto al broadcast anónimo del voto firmado.
 
@@ -484,7 +484,7 @@ model {
     relayerServiceTs = codeFile "relayer.service.ts" {
       technology "NestJS / SHA-256 / Merkle"
       summary "Emite token de un solo uso (sha256 en BD), consume atómicamente, arma proof en servidor y transmite"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/relayer/relayer.service.ts "src/relayer/relayer.service.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/relayer/relayer.service.ts "src/relayer/relayer.service.ts"
       description '''
         Valida cooldown off-chain al emitir capacidad, consume `token_hash` con UPDATE condicional atómico, reconstruye la Merkle proof en servidor (ignorando proofs del cliente) y limpia caché de escrutinio tras broadcast.
 
@@ -505,7 +505,7 @@ model {
     ethersRelayBroadcasterTs = codeFile "ethers-relay-broadcaster.ts" {
       technology "ethers v6 / NonceManager / Vault"
       summary "Ejecuta staticCall + estimateGas (+10% margen) y envía castSignedVote con RELAYER_PRIVATE_KEY"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/relayer/ethers-relay-broadcaster.ts "src/relayer/ethers-relay-broadcaster.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/relayer/ethers-relay-broadcaster.ts "src/relayer/ethers-relay-broadcaster.ts"
       description '''
         Mantiene un único `NonceManager` por proceso para evitar colisiones de nonce bajo concurrencia y lee `RELAYER_PRIVATE_KEY` desde `VaultService`.
 
@@ -521,7 +521,7 @@ model {
     relayerCapacidadEntityTs = codeFile "relayer-capacidad.entity.ts" {
       technology "TypeORM Entity"
       summary "Tabla relayer_capacidad: solo token_hash SHA-256, id_eleccion, expiración y consumo (sin voto ni txHash)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/relayer/entities/relayer-capacidad.entity.ts "src/relayer/entities/relayer-capacidad.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/relayer/entities/relayer-capacidad.entity.ts "src/relayer/entities/relayer-capacidad.entity.ts"
       description '''
         Garantiza uso único de cada token de gas sin almacenar `nullifier`, `selectionHash` ni `txHash`.
 

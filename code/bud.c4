@@ -3,7 +3,7 @@ model {
     budLoginScreenTsx = codeFile "bud-login-screen.tsx" {
       technology "React / TypeScript"
       summary "Pantalla de ingreso del votante con Autogestión UTN o Google OIDC"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/bud-login-screen.tsx "src/features/voto/components/bud-login-screen.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/components/bud-login-screen.tsx "src/features/voto/components/bud-login-screen.tsx"
       description '''
         Renderiza el login institucional (legajo + clave) y/o el botón **Continuar con Google** según `metodos_autenticacion` del comicio.
 
@@ -31,7 +31,7 @@ model {
     votanteAuthApiTs = codeFile "votante-auth-api.ts" {
       technology "TypeScript / Axios"
       summary "Cliente REST de autenticación de votantes y redirect Google OIDC"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/services/votante-auth-api.ts "src/features/voto/services/votante-auth-api.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/services/votante-auth-api.ts "src/features/voto/services/votante-auth-api.ts"
       description '''
         Invoca `/auth/votante/login`, `/auth/votante/me`, `/auth/votante/logout` e inicia el redirect same-origin a `/auth/votante/google?idEleccion=...`.
 
@@ -59,7 +59,7 @@ model {
     votanteSessionTs = codeFile "votante-session.ts" {
       technology "TypeScript"
       summary "Valida que la cookie de sesión corresponda al rol VOTER y al comicio actual"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/services/votante-session.ts "src/features/voto/services/votante-session.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/services/votante-session.ts "src/features/voto/services/votante-session.ts"
       description '''
         Verifica `/auth/votante/me` al montar la BUD; si el usuario pertenece a otro comicio o no tiene rol votante, limpia la cookie.
 
@@ -85,7 +85,7 @@ model {
     votanteApiClientTs = codeFile "votante-api-client.ts" {
       technology "Axios"
       summary "Instancia HTTP aislada para votantes con withCredentials: true"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/lib/votante-api-client.ts "src/lib/votante-api-client.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/lib/votante-api-client.ts "src/lib/votante-api-client.ts"
       description '''
         Cliente Axios exclusivo para las llamadas autenticadas del votante, enviando automáticamente la cookie `HttpOnly` `votar_voter_access_token`.
 
@@ -111,7 +111,7 @@ model {
     budVotingWizardTsx = codeFile "bud-voting-wizard.tsx" {
       technology "React / TypeScript"
       summary "Wizard multipaso de selección, verificación de identidad, firma y envío del voto"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/bud-voting-wizard.tsx "src/features/voto/components/bud-voting-wizard.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/components/bud-voting-wizard.tsx "src/features/voto/components/bud-voting-wizard.tsx"
       description '''
         Orquesta la selección de boletas/candidatos, validación de pausa (`EnforcedPause`), conciliación de identidad (`hasVoted`/`isNullifierUsed`) y transmisión vía relayer.
 
@@ -141,7 +141,7 @@ model {
     budPopupAlertaDialogTsx = codeFile "bud-popup-alerta-dialog.tsx" {
       technology "React / AlertDialog"
       summary "Diálogo de advertencia previo al wizard configurado por la autoridad (VOTAR-524)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/bud-popup-alerta-dialog.tsx "src/features/voto/components/bud-popup-alerta-dialog.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/components/bud-popup-alerta-dialog.tsx "src/features/voto/components/bud-popup-alerta-dialog.tsx"
       description '''
         Muestra el aviso obligatorio antes de comenzar la votación, renderizando título y descripción como texto plano seguro.
 
@@ -173,7 +173,7 @@ model {
     wizardSelectionTs = codeFile "wizard-selection.ts" {
       technology "TypeScript"
       summary "Normaliza la selección del wizard (lista, candidatos, blanco o nulo) a SelectionPayload"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/utils/wizard-selection.ts "src/features/voto/utils/wizard-selection.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/utils/wizard-selection.ts "src/features/voto/utils/wizard-selection.ts"
       description '''
         Transforma el estado visual de selección en un `SelectionPayload` determinístico para calcular `selectionHash` y `candidateIds[]`.
 
@@ -205,7 +205,7 @@ model {
     boletaUnicaDigitalPageTsx = codeFile "boleta-unica-digital-page.tsx" {
       technology "React / TanStack Query"
       summary "Contenedor principal de la BUD: WebCrypto guard, sesión, boleta oficializada y wallet efímera"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/boleta-unica-digital-page.tsx "src/features/voto/components/boleta-unica-digital-page.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/components/boleta-unica-digital-page.tsx "src/features/voto/components/boleta-unica-digital-page.tsx"
       description '''
         Coordina el ciclo completo de la página BUD: verifica soporte Web Crypto, carga `boleta-digital` y `configuracion-bud`, escucha pausas vía WebSocket y maneja recuperación fail-closed ante pérdida de semilla (`SeedDecryptionError`).
 
@@ -233,7 +233,7 @@ model {
     votoApiTs = codeFile "voto-api.ts" {
       technology "TypeScript / Fetch & Axios"
       summary "Endpoints BUD: boleta, config, proof, autorización relayer y cast anónimo (credentials: omit)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/api/voto-api.ts "src/features/voto/api/voto-api.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/api/voto-api.ts "src/features/voto/api/voto-api.ts"
       description '''
         Separa las llamadas autenticadas (`votanteApiClient`) de las anónimas (`fetch` con `credentials: 'omit'`) para garantizar desvinculación identidad-voto.
 
@@ -265,7 +265,7 @@ model {
     selectionHashTs = codeFile "selection-hash.ts" {
       technology "viem / Keccak-256"
       summary "Calcula el hash determinístico Keccak-256 de la selección para EIP-712"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/selection-hash.ts "src/features/voto/crypto/selection-hash.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/selection-hash.ts "src/features/voto/crypto/selection-hash.ts"
       description '''
         Ordena las selecciones por `(idCategoria, idCandidato)` y serializa el payload normalizado antes de aplicar `keccak256`.
 
@@ -291,7 +291,7 @@ model {
     ephemeralWalletSeedTs = codeFile "ephemeral-wallet-seed.ts" {
       technology "Web Crypto / @noble/secp256k1 / IndexedDB"
       summary "Genera y cifra en reposo (AES-GCM) la semilla aleatoria por (idEleccion, jwtSub) para derivar clave secp256k1"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/ephemeral-wallet-seed.ts "src/features/voto/crypto/ephemeral-wallet-seed.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/ephemeral-wallet-seed.ts "src/features/voto/crypto/ephemeral-wallet-seed.ts"
       description '''
         Persiste una semilla aleatoria cifrada con una `CryptoKey` no extraíble en IndexedDB (VOTAR-496) y deriva la clave secp256k1 de forma determinística para soportar revotos `LAST_WINS`.
 
@@ -319,7 +319,7 @@ model {
     ephemeralWalletTs = codeFile "ephemeral-wallet.ts" {
       technology "@noble/secp256k1 / viem"
       summary "Closure encapsulado que mantiene la clave privada efímera en RAM y la zeroiza tras firmar"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/ephemeral-wallet.ts "src/features/voto/crypto/ephemeral-wallet.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/ephemeral-wallet.ts "src/features/voto/crypto/ephemeral-wallet.ts"
       description '''
         Nunca expone la clave privada fuera del closure; tras firmar el payload EIP-712, sobrescribe el buffer con ceros (`zeroize`).
 
@@ -352,7 +352,7 @@ model {
     voteSignerTs = codeFile "vote-signer.ts" {
       technology "viem / EIP-712"
       summary "Construye el dominio y mensaje EIP-712 Vote (v2 con candidateIds[]) y obtiene la firma"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/vote-signer.ts "src/features/voto/crypto/vote-signer.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/vote-signer.ts "src/features/voto/crypto/vote-signer.ts"
       description '''
         Calcula `hashTypedData` para el struct `Vote(uint256 electionId, bytes32 nullifier, bytes32 selectionHash, uint256[] candidateIds, uint256 timestamp)` y ensambla `SignedVotePayload`.
 
@@ -378,7 +378,7 @@ model {
     nullifierTs = codeFile "nullifier.ts" {
       technology "js-sha3 / Keccak-256"
       summary "Deriva en RAM el nulificador anónimo Keccak256(publicKey + ':' + idEleccion)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/nullifier.ts "src/features/voto/crypto/nullifier.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/nullifier.ts "src/features/voto/crypto/nullifier.ts"
       description '''
         Calcula el nullifier usando la clave pública de la billetera efímera (nunca `votanteHash` del padrón) para evitar vincular identidad y voto.
 
@@ -403,7 +403,7 @@ model {
     validationCredentialTs = codeFile "validation-credential.ts" {
       technology "Web Crypto / js-sha3"
       summary "Genera secreto efímero en RAM y su commit keccak256(secreto) para Blind Signing (VOTAR-377)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/validation-credential.ts "src/features/voto/crypto/validation-credential.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/validation-credential.ts "src/features/voto/crypto/validation-credential.ts"
       description '''
         Implementa la mitad cliente del esquema commit/reveal: en Fase 1 envía solo `commit`, en Fase 2 anónima revela `secreto` y luego lo borra de RAM con `zeroize()`.
 
@@ -437,7 +437,7 @@ model {
     cooldownClockTs = codeFile "cooldown-clock.ts" {
       technology "TypeScript / localStorage"
       summary "Ancla unlockAtNodeSeconds al reloj del nodo y extrapola con wall-clock sin resets espurios"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/cooldown-clock.ts "src/features/voto/crypto/cooldown-clock.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/cooldown-clock.ts "src/features/voto/crypto/cooldown-clock.ts"
       description '''
         Evita que el countdown vuelva a `minIntervalSeconds` en cada refetch cuando no se mina un bloque nuevo en Sepolia/Hardhat; persiste en `localStorage` por `(idEleccion, scope)`.
 
@@ -458,7 +458,7 @@ model {
     useEstadoRevotoTs = codeFile "use-estado-revoto.ts" {
       technology "React / TanStack Query"
       summary "Sincroniza intentos consumidos y cooldown con revotePolicyService (maneja HTTP 429)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/hooks/use-estado-revoto.ts "src/features/voto/hooks/use-estado-revoto.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/hooks/use-estado-revoto.ts "src/features/voto/hooks/use-estado-revoto.ts"
       description '''
         Consulta `/estado-revoto` y ejecuta `registrarConsumoIntento(votosObjetivo)` tras confirmar on-chain; ante `429` invalida la caché para re-sincronizar.
 
@@ -486,7 +486,7 @@ model {
     pendingVoteCastTs = codeFile "pending-vote-cast.ts" {
       technology "TypeScript / localStorage"
       summary "Persiste txHash en vuelo por idEleccion para reanudar espera de recibo tras F5 o cierre de pestaña"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/pending-vote-cast.ts "src/features/voto/crypto/pending-vote-cast.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/pending-vote-cast.ts "src/features/voto/crypto/pending-vote-cast.ts"
       description '''
         Guarda `{ idEleccion, txHash, startedAt }` en `localStorage` con TTL máximo (`PENDING_VOTE_CAST_MAX_AGE_MS`) para recuperar casts pendientes sin re-transmitir.
 
@@ -513,7 +513,7 @@ model {
     voterStateTs = codeFile "voter-state.ts" {
       technology "viem / BallotContract view"
       summary "Lee getVoterState, hasVoted e isNullifierUsed on-chain para conciliar estado real"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/voter-state.ts "src/features/voto/crypto/voter-state.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/voter-state.ts "src/features/voto/crypto/voter-state.ts"
       description '''
         Consulta la blockchain directamente como fuente de verdad para cooldown (`getVoterState`) y prevención de doble emisión tras cierre de pestaña (`hasVoted`).
 
@@ -544,7 +544,7 @@ model {
     useMerkleProofTs = codeFile "use-merkle-proof.ts" {
       technology "React / TanStack Query"
       summary "Hook de mutación que solicita el Merkle Proof on-demand para el votante autenticado"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/hooks/use-merkle-proof.ts "src/features/voto/hooks/use-merkle-proof.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/hooks/use-merkle-proof.ts "src/features/voto/hooks/use-merkle-proof.ts"
       description '''
         Invoca `GET /elecciones/:id/merkle-proof` usando la sesión del votante sin persistir pruebas en disco.
 
@@ -561,7 +561,7 @@ model {
     validacionApiTs = codeFile "validacion-api.ts" {
       technology "TypeScript / Fetch & Axios"
       summary "Cliente en dos fases de la Entidad de Firmas Digitales (commit autenticado + reveal anónimo)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/api/validacion-api.ts "src/features/voto/api/validacion-api.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/api/validacion-api.ts "src/features/voto/api/validacion-api.ts"
       description '''
         Ejecuta Blind Signing (VOTAR-377): Fase 1 registra `commit = keccak256(secreto)` con cookie; Fase 2 revela `secreto` + payload con `credentials: 'omit'`.
 
@@ -597,7 +597,7 @@ model {
     voteTransmitterTs = codeFile "vote-transmitter.ts" {
       technology "viem / Relayer REST"
       summary "Autoriza capacidad de gas, envía voto firmado al relayer y espera recibo por RPC público"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/vote-transmitter.ts "src/features/voto/crypto/vote-transmitter.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/vote-transmitter.ts "src/features/voto/crypto/vote-transmitter.ts"
       description '''
         El navegador nunca tiene clave de gas (VOTAR-497): obtiene un `relayToken`, hace `POST /relayer/cast` sin cookies, notifica `onTxHash` apenas responde y espera `waitForTransactionReceipt`.
 
@@ -622,7 +622,7 @@ model {
     rpcClientTs = codeFile "rpc-client.ts" {
       technology "viem PublicClient"
       summary "Cliente JSON-RPC solo lectura para waitForTransactionReceipt y view calls"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/rpc-client.ts "src/features/voto/crypto/rpc-client.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/rpc-client.ts "src/features/voto/crypto/rpc-client.ts"
       description '''
         Configura `createPublicClient` de `viem` con transporte failover multi-proveedor y polling adaptado a dev/Sepolia.
 
@@ -645,7 +645,7 @@ model {
     rpcFailoverTransportTs = codeFile "rpc-failover-transport.ts" {
       technology "viem fallback transport"
       summary "Transporte RPC con rotación automática y verificación de block skew entre nodos (VOTAR-386)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/rpc-failover-transport.ts "src/features/voto/crypto/rpc-failover-transport.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/rpc-failover-transport.ts "src/features/voto/crypto/rpc-failover-transport.ts"
       description '''
         Envuelve cada endpoint HTTP verificando que el nodo secundario no esté desfasado más allá de `RPC_MAX_BLOCK_SKEW` antes de responder.
 

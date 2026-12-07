@@ -3,7 +3,7 @@ model {
     eleccionEntityTs = codeFile "eleccion.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla eleccion: ciclo de vida, ventana UTC, pausa ortogonal, soft delete y snapshot de apertura"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/entities/eleccion.entity.ts "src/eleccion/entities/eleccion.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/entities/eleccion.entity.ts "src/eleccion/entities/eleccion.entity.ts"
       description '''
         Persiste el estado (`BORRADOR -> CONFIGURADA -> ABIERTA -> CERRADA -> ESCRUTADA -> ARCHIVADA`), el eje ortogonal `pausada`, `@DeleteDateColumn` para preservar `audit_log` (VOTAR-486) y el snapshot de apertura para el Acta.
 
@@ -24,7 +24,7 @@ model {
     configuracionComicioEntityTs = codeFile "configuracion-comicio.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla configuracion_comicio: métodos auth, política de revoto, visibilidad dashboard y popup BUD"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/configuracion-comicio/entities/configuracion-comicio.entity.ts "src/eleccion/configuracion-comicio/entities/configuracion-comicio.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/configuracion-comicio/entities/configuracion-comicio.entity.ts "src/eleccion/configuracion-comicio/entities/configuracion-comicio.entity.ts"
       description '''
         Almacena la configuración electoral 1:1 con `eleccion` (array `metodos_autenticacion`, `max_votos_por_votante`, `min_intervalo_segundos`, flags de visibilidad y popup de advertencia).
 
@@ -45,7 +45,7 @@ model {
     contratoBlockchainEntityTs = codeFile "contrato-blockchain.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla contrato_blockchain: direcciones, ABI jsonb y red de contratos maestros (VOTAR-337)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/entities/contrato-blockchain.entity.ts "src/blockchain/entities/contrato-blockchain.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/entities/contrato-blockchain.entity.ts "src/blockchain/entities/contrato-blockchain.entity.ts"
       description '''
         Registra las direcciones e interfaces de `ElectionFactory` y `MerkleRootStore` por red para resolución dinámica sin hardcoding.
 
@@ -66,7 +66,7 @@ model {
     postgresqlConf = codeFile "postgresql.conf" {
       technology "PostgreSQL 16 Hardening (VOTAR-498)"
       summary "Configuración TLS obligatoria (ssl=on, TLSv1.2+), scram-sha-256 y auditoría de conexiones"
-      link https://github.com/PFISI-Votar/back/blob/dev/deploy/postgres/postgresql.conf "deploy/postgres/postgresql.conf"
+      link https://github.com/PFISI-Votar/back/blob/master/deploy/postgres/postgresql.conf "deploy/postgres/postgresql.conf"
       description '''
         Endurece el motor PostgreSQL 16 con canal cifrado obligatorio y almacenamiento de credenciales `scram-sha-256`.
 
@@ -91,7 +91,7 @@ model {
     boletaEntityTs = codeFile "boleta.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla boleta: agrupación 1:1 por elección con estado BORRADOR/PUBLICADA"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/lista/entities/boleta.entity.ts "src/eleccion/lista/entities/boleta.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/lista/entities/boleta.entity.ts "src/eleccion/lista/entities/boleta.entity.ts"
       description '''
         Representa la Boleta Única Digital del comicio y vincula categorías y listas electorales.
 
@@ -111,7 +111,7 @@ model {
     categoriaEntityTs = codeFile "categoria.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla categoria: cargos electivos con cantidad_cargos y minimo_postulantes"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/lista/entities/categoria.entity.ts "src/eleccion/lista/entities/categoria.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/lista/entities/categoria.entity.ts "src/eleccion/lista/entities/categoria.entity.ts"
       description '''
         Define cada categoría o rol postulable en la boleta y sus cotas mínimas de validación.
 
@@ -131,7 +131,7 @@ model {
     listaEntityTs = codeFile "lista.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla lista: agrupaciones políticas con logo, color, estado y list_id post-oficialización"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/lista/entities/lista.entity.ts "src/eleccion/lista/entities/lista.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/lista/entities/lista.entity.ts "src/eleccion/lista/entities/lista.entity.ts"
       description '''
         Asigna el identificador determinístico `list_id` cuando el comicio se oficializa (US-318).
 
@@ -152,7 +152,7 @@ model {
     candidatoEntityTs = codeFile "candidato.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla candidato: postulantes por lista y categoría con foto_url y datos_adicionales jsonb"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/candidato/entities/candidato.entity.ts "src/eleccion/candidato/entities/candidato.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/candidato/entities/candidato.entity.ts "src/eleccion/candidato/entities/candidato.entity.ts"
       description '''
         Almacena los postulantes enlazados a `lista` y `categoria`, junto con los atributos dinámicos en `jsonb`.
 
@@ -172,7 +172,7 @@ model {
     campoDatosCandidatoEntityTs = codeFile "campo-datos-candidato.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla campo_datos_candidato: metadatos de validación (tipo, regex, longitudes y cotas)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/eleccion/candidato/entities/campo-datos-candidato.entity.ts "src/eleccion/candidato/entities/campo-datos-candidato.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/eleccion/candidato/entities/campo-datos-candidato.entity.ts "src/eleccion/candidato/entities/campo-datos-candidato.entity.ts"
       description '''
         Modela la definición normalizada de cada campo dinámico por comicio (clave, tipo, obligatoriedad y validadores).
 
@@ -199,7 +199,7 @@ model {
     padronElectoralEntityTs = codeFile "padron-electoral.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla padron_electoral: metadata 1:1 por elección, criterio_hash y novedades sin PII"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/entities/padron-electoral.entity.ts "src/padron/entities/padron-electoral.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/entities/padron-electoral.entity.ts "src/padron/entities/padron-electoral.entity.ts"
       description '''
         Persiste totales, `criterio_hash` (`DNI | EMAIL | DNI_Y_EMAIL`), `hash_padron` y `novedades` jsonb sin datos personales (Ley 25.326).
 
@@ -220,7 +220,7 @@ model {
     padronVotanteEntityTs = codeFile "padron-votante.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla padron_votante: almacena exclusivamente indice_hoja y hash_hoja Keccak-256"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/entities/padron-votante.entity.ts "src/padron/entities/padron-votante.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/entities/padron-votante.entity.ts "src/padron/entities/padron-votante.entity.ts"
       description '''
         Garantiza desvinculación estructural (US-330): ninguna columna contiene DNI, correo ni nombre en texto plano.
 
@@ -239,7 +239,7 @@ model {
     merkleTreeEntityTs = codeFile "merkle-tree.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla merkle_tree: merkle_root, tree_dump jsonb y evidencia de publicación on-chain"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/padron/entities/merkle-tree.entity.ts "src/padron/entities/merkle-tree.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/padron/entities/merkle-tree.entity.ts "src/padron/entities/merkle-tree.entity.ts"
       description '''
         Persiste el dump serializado de `StandardMerkleTree` para reconstruir proofs on-demand junto con `tx_hash_publicacion` y bloque en Sepolia.
 
@@ -264,7 +264,7 @@ model {
     auditLogEntityTs = codeFile "audit-log.entity.ts" {
       technology "TypeORM Entity (PostgreSQL append-only)"
       summary "Tabla audit_log: actor ofuscado, terminal hash nullable, hash_registro y hash_anterior"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/audit/entities/audit-log.entity.ts "src/audit/entities/audit-log.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/audit/entities/audit-log.entity.ts "src/audit/entities/audit-log.entity.ts"
       description '''
         Registra eventos críticos institucionales; `ip_origen` es nullable para omitirse en `VOTO_EMITIDO` (VOTAR-379).
 
@@ -285,7 +285,7 @@ model {
     auditHashChainingMigrationTs = codeFile "1782810000000-AuditLogHashChaining.ts" {
       technology "TypeORM Migration"
       summary "Agrega hash_anterior en audit_log para encadenamiento secuencial SHA-256 (VOTAR-370)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/database/migrations/1782810000000-AuditLogHashChaining.ts "src/database/migrations/1782810000000-AuditLogHashChaining.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/database/migrations/1782810000000-AuditLogHashChaining.ts "src/database/migrations/1782810000000-AuditLogHashChaining.ts"
       description '''
         Introduce la columna `hash_anterior` para vincular criptográficamente cada entrada con la anterior.
 
@@ -302,7 +302,7 @@ model {
     auditImmutabilityMigrationTs = codeFile "1782900000000-AuditLogImmutability.ts" {
       technology "PostgreSQL PL/pgSQL Triggers"
       summary "Triggers BEFORE UPDATE/DELETE/TRUNCATE que hacen audit_log inmutable en BD (VOTAR-372)"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/database/migrations/1782900000000-AuditLogImmutability.ts "src/database/migrations/1782900000000-AuditLogImmutability.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/database/migrations/1782900000000-AuditLogImmutability.ts "src/database/migrations/1782900000000-AuditLogImmutability.ts"
       description '''
         Bloquea físicamente cualquier modificación o truncado sobre `audit_log` mediante la función trigger `prevent_audit_log_mutation()`.
 
@@ -329,7 +329,7 @@ model {
     transaccionBlockchainEntityTs = codeFile "transaccion-blockchain.entity.ts" {
       technology "TypeORM Entity (PostgreSQL)"
       summary "Tabla transaccion_blockchain: PK hash_transaccion, bloque, evento y descripción sin FK a votante"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/blockchain/entities/transaccion-blockchain.entity.ts "src/blockchain/entities/transaccion-blockchain.entity.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/blockchain/entities/transaccion-blockchain.entity.ts "src/blockchain/entities/transaccion-blockchain.entity.ts"
       description '''
         Índice append-only de actividad pública on-chain indexado por `(id_eleccion, numero_bloque, log_index)` (VOTAR-373).
 
@@ -351,7 +351,7 @@ model {
     addTransaccionMigrationTs = codeFile "1785700000000-AddTransaccionBlockchain.ts" {
       technology "TypeORM Migration"
       summary "Crea tabla e índice cronológico de transacciones on-chain sin FK de identidad"
-      link https://github.com/PFISI-Votar/back/blob/dev/src/database/migrations/1785700000000-AddTransaccionBlockchain.ts "src/database/migrations/1785700000000-AddTransaccionBlockchain.ts"
+      link https://github.com/PFISI-Votar/back/blob/master/src/database/migrations/1785700000000-AddTransaccionBlockchain.ts "src/database/migrations/1785700000000-AddTransaccionBlockchain.ts"
       description '''
         Define el DDL de `transaccion_blockchain` con PK por `hash_transaccion` e índice compuesto para consultas ordenadas.
 

@@ -3,7 +3,7 @@ model {
     dashboardPublicoPageTsx = codeFile "dashboard-publico-page.tsx" {
       technology "React / TanStack Query"
       summary "Página pública del Portal de Transparencia con control de visibilidad por sección (VOTAR-459)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/dashboard-publico-page.tsx "src/features/dashboard-publico/components/dashboard-publico-page.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/components/dashboard-publico-page.tsx "src/features/dashboard-publico/components/dashboard-publico-page.tsx"
       description '''
         Coordina resumen, padrón, estado, oferta y resultados; evita disparar requests de escrutinio cuando `visibleResultados === false` y congela indicadores tras el cierre.
 
@@ -26,7 +26,7 @@ model {
     escrutinioPanelTsx = codeFile "escrutinio-panel.tsx" {
       technology "React / Recharts"
       summary "Panel de escrutinio con gráficos de barras/donas, diálogo de ganadores y exportación"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/escrutinio-panel.tsx "src/features/dashboard-publico/components/escrutinio-panel.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/components/escrutinio-panel.tsx "src/features/dashboard-publico/components/escrutinio-panel.tsx"
       description '''
         Transforma el DTO del escrutinio en datos para Recharts (`toBarChartData`, `toDonutChartData`, `buildGanadores`) y muestra el banner de resultados definitivos cuando `congelado === true`.
 
@@ -44,7 +44,7 @@ model {
     useEscrutinioTs = codeFile "use-escrutinio.ts" {
       technology "TanStack Query / Zod"
       summary "Hook de polling fallback cada 5s que se detiene automáticamente al congelarse el comicio"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/hooks/use-escrutinio.ts "src/features/dashboard-publico/hooks/use-escrutinio.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/hooks/use-escrutinio.ts "src/features/dashboard-publico/hooks/use-escrutinio.ts"
       description '''
         Consulta `GET /elecciones/:id/resultados` y detiene el `refetchInterval` cuando `data.congelado`, `CERRADA` o `ESCRUTADA`; no reintenta ante 403/404/422/503.
 
@@ -68,7 +68,7 @@ model {
     useDashboardPublicoWebsocketTs = codeFile "use-dashboard-publico-websocket.ts" {
       technology "Socket.IO Client"
       summary "Sincroniza las 8 vistas del dashboard con coalesce de 1s ante ráfagas de votos (VOTAR-518)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/hooks/use-dashboard-publico-websocket.ts "src/features/dashboard-publico/hooks/use-dashboard-publico-websocket.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/hooks/use-dashboard-publico-websocket.ts "src/features/dashboard-publico/hooks/use-dashboard-publico-websocket.ts"
       description '''
         Se conecta directo al namespace `/elecciones` del backend, agrupa invalidaciones durante 1s y escucha tanto `dashboard:actualizado` (sin conteos) como `resultados:actualizados`.
 
@@ -98,7 +98,7 @@ model {
     transaccionesPublicaPageTsx = codeFile "transacciones-publica-page.tsx" {
       technology "React / TanStack Query"
       summary "Vista pública /dashboard/transacciones protegida por visibilidad de sección"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/transacciones-publica-page.tsx "src/features/dashboard-publico/components/transacciones-publica-page.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/components/transacciones-publica-page.tsx "src/features/dashboard-publico/components/transacciones-publica-page.tsx"
       description '''
         Espera a resolver `comicioQuery` para comprobar `visible !== false` antes de consultar el historial de transacciones on-chain indexadas.
 
@@ -117,7 +117,7 @@ model {
     transaccionesBlockchainTableTsx = codeFile "transacciones-blockchain-table.tsx" {
       technology "React / TypeScript"
       summary "Tabla cronológica de txs on-chain con sanitización y enlaces seguros a Etherscan (VOTAR-373)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/transacciones-blockchain-table.tsx "src/features/dashboard-publico/components/transacciones-blockchain-table.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/components/transacciones-blockchain-table.tsx "src/features/dashboard-publico/components/transacciones-blockchain-table.tsx"
       description '''
         Muestra marca de tiempo (AR), bloque, contrato, evento y enlace externo validado con `toSafeNavigationUrl`.
 
@@ -141,7 +141,7 @@ model {
     transaccionesPublicaApiTs = codeFile "transacciones-publica-api.ts" {
       technology "TypeScript / publicApiClient"
       summary "GET /elecciones/:id/transacciones-publica (índice PostgreSQL sin RPC directo)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/api/transacciones-publica-api.ts "src/features/dashboard-publico/api/transacciones-publica-api.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/api/transacciones-publica-api.ts "src/features/dashboard-publico/api/transacciones-publica-api.ts"
       description '''
         Consulta el índice público append-only del backend evitando `eth_getLogs` en el navegador.
 
@@ -161,7 +161,7 @@ model {
     useTransaccionesPublicaTs = codeFile "use-transacciones-publica.ts" {
       technology "TanStack Query"
       summary "Hook con polling cada 30s mientras el comicio no esté congelado"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/hooks/use-transacciones-publica.ts "src/features/dashboard-publico/hooks/use-transacciones-publica.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/hooks/use-transacciones-publica.ts "src/features/dashboard-publico/hooks/use-transacciones-publica.ts"
       description '''
         Mantiene el listado actualizado cada 30s durante la elección y lo detiene cuando `isFrozen` es verdadero.
 
@@ -191,7 +191,7 @@ model {
     participacionPublicaPageTsx = codeFile "participacion-publica-page.tsx" {
       technology "React / Recharts"
       summary "Vista /dashboard/participacion con botón Exportar PNG sobre el contenedor chartRef (VOTAR-376)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/components/participacion-publica-page.tsx "src/features/dashboard-publico/components/participacion-publica-page.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/components/participacion-publica-page.tsx "src/features/dashboard-publico/components/participacion-publica-page.tsx"
       description '''
         Muestra curva temporal, tarjetas de afluencia y fórmula transparente; dispara `exportParticipacionPng` capturando `chartRef.current` en local.
 
@@ -216,7 +216,7 @@ model {
     exportParticipacionPngTs = codeFile "export-participacion-png.ts" {
       technology "html-to-image"
       summary "Renderiza el nodo DOM de participación a PNG 2x client-side sin round-trip al servidor"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/lib/participacion-export/export-participacion-png.ts "src/features/dashboard-publico/lib/participacion-export/export-participacion-png.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/lib/participacion-export/export-participacion-png.ts "src/features/dashboard-publico/lib/participacion-export/export-participacion-png.ts"
       description '''
         Convierte el elemento HTML del gráfico en un `Blob` PNG con fondo blanco y `pixelRatio: 2` y dispara la descarga local.
 
@@ -239,7 +239,7 @@ model {
     participacionExportFilenameTs = codeFile "participacion-export-filename.ts" {
       technology "TypeScript"
       summary "Genera nombre determinístico participacion-{id}-{slug}-{YYYYMMDD}.png"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/dashboard-publico/lib/participacion-export/participacion-export-filename.ts "src/features/dashboard-publico/lib/participacion-export/participacion-export-filename.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/dashboard-publico/lib/participacion-export/participacion-export-filename.ts "src/features/dashboard-publico/lib/participacion-export/participacion-export-filename.ts"
       description '''
         Normaliza el título del comicio y fecha UTC para nombrar el archivo descargado.
 
@@ -265,7 +265,7 @@ model {
     verificadorReciboTsx = codeFile "verificador-recibo.tsx" {
       technology "React / TanStack Query"
       summary "Interfaz pública E2E /verificar/:txHash para corroborar inclusión sin revelar el voto (VOTAR-366)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/components/verificador-recibo.tsx "src/features/voto/components/verificador-recibo.tsx"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/components/verificador-recibo.tsx "src/features/voto/components/verificador-recibo.tsx"
       description '''
         Valida el formato `0x + 64 hex` y ejecuta `verificarInclusionVotoLocal` directamente contra blockchain sin autenticar al ciudadano.
 
@@ -283,7 +283,7 @@ model {
     verificarVotoInclusionTs = codeFile "verificar-voto-inclusion.ts" {
       technology "viem / ElectionFactory + BallotContract ABI"
       summary "Verifica txHash directamente on-chain decodificando SignedVoteCast y validando contra ElectionFactory"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/crypto/verificar-voto-inclusion.ts "src/features/voto/crypto/verificar-voto-inclusion.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/crypto/verificar-voto-inclusion.ts "src/features/voto/crypto/verificar-voto-inclusion.ts"
       description '''
         Consulta `getTransactionReceipt` por RPC, decodifica `SignedVoteCast` para obtener `electionId` y confirma que el evento provenga del `BallotContract` registrado en `ElectionFactory` sin exponer selección ni nullifier.
 
@@ -314,7 +314,7 @@ model {
     reciboApiTs = codeFile "recibo-api.ts" {
       technology "TypeScript / Fetch (credentials: omit)"
       summary "Cliente público de firma y verificación de comprobantes sin cookies ni JWT (VOTAR-360)"
-      link https://github.com/PFISI-Votar/front/blob/dev/src/features/voto/api/recibo-api.ts "src/features/voto/api/recibo-api.ts"
+      link https://github.com/PFISI-Votar/front/blob/master/src/features/voto/api/recibo-api.ts "src/features/voto/api/recibo-api.ts"
       description '''
         Expone `verificarRecibo(txHash)` y `firmarRecibo(...)` siempre con `credentials: 'omit'`.
 

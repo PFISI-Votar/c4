@@ -3,7 +3,7 @@ model {
     electionFactorySol = codeFile "ElectionFactory.sol" {
       technology "Solidity ^0.8.24"
       summary "Fábrica por comicio: despliega VoteRegistry, BallotContract y AuditView y transfiere roles CEI"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/factory/ElectionFactory.sol "contracts/factory/ElectionFactory.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/factory/ElectionFactory.sol "contracts/factory/ElectionFactory.sol"
       description '''
         Despliega una terna aislada (`VoteRegistry`, `BallotContract`, `AuditViewContract`) por cada `electionId` siguiendo Checks-Effects-Interactions, asigna `BALLOT_ROLE`, `ELECTION_ADMIN_ROLE`, `PAUSER_ROLE` y `VALIDATOR_ROLE`, y renuncia a `DEFAULT_ADMIN_ROLE` en favor del Multisig. Además permite sellar la auditoría de `RevoteConfig` mediante `lockConfig`.
 
@@ -53,7 +53,7 @@ model {
     ballotContractSol = codeFile "BallotContract.sol" {
       technology "Solidity ^0.8.24 (EIP-712 v2)"
       summary "Verifica firma institucional VALIDATOR_ROLE, MerkleProof, política de revoto, cooldown y firma EIP-712"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/ballot/BallotContract.sol "contracts/ballot/BallotContract.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/ballot/BallotContract.sol "contracts/ballot/BallotContract.sol"
       description '''
         Punto de entrada único del voto (`castSignedVote`). Evalúa ventana y estado (`OPEN` y `block.timestamp < endTime`), firma institucional (`VALIDATOR_ROLE`), prueba de Merkle contra `MerkleRootStore`, bloqueo anti-doble-voto por hoja (VOTAR-451), cooldown/límite por nullifier, firma efímera EIP-712 del votante, y delega el registro anónimo en `VoteRegistry` emitiendo `SignedVoteCast` sin `voterLeaf`.
 
@@ -119,7 +119,7 @@ model {
     voteRegistrySol = codeFile "VoteRegistry.sol" {
       technology "Solidity ^0.8.24"
       summary "Registro canónico por nullifier: allowlist sellada, multi-categoría, LAST_VOTE_WINS y recibos"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/registry/VoteRegistry.sol "contracts/registry/VoteRegistry.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/registry/VoteRegistry.sol "contracts/registry/VoteRegistry.sol"
       description '''
         Almacena votos indexados únicamente por `voterHash` (nullifier anónimo), sella previamente los candidatos válidos (`registerCandidates`), restringe blancos/nulos a IDs reservados, sobrescribe selecciones previas si `revoteEnabled` está activo y emite `VoteUpdated` / `VoteCast` para reconstrucción auditable.
 
@@ -171,7 +171,7 @@ model {
     tallyPolicySol = codeFile "TallyPolicy.sol" {
       technology "Solidity ^0.8.24"
       summary "Enum de política de escrutinio (LAST_VOTE_WINS) inyectado por ElectionFactory en BallotContract"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/types/TallyPolicy.sol "contracts/types/TallyPolicy.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/types/TallyPolicy.sol "contracts/types/TallyPolicy.sol"
       description '''
         Nota arquitectónica: en la implementación actual del repositorio `blockchain`, `TallyContract.sol` fue consolidado directamente dentro de `VoteRegistry.sol` y parametrizado mediante este tipo `TallyPolicy`.
 
@@ -186,7 +186,7 @@ model {
     voteRegistryTalliesSol = codeFile "VoteRegistry.sol (Conteo y Sobrescritura)" {
       technology "Solidity ^0.8.24"
       summary "Módulo de escrutinio consolidado en VoteRegistry: _clearPreviousSelection, tallies y ratio de revoto"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/registry/VoteRegistry.sol#L243-L331 "contracts/registry/VoteRegistry.sol#L243-L331"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/registry/VoteRegistry.sol#L243-L331 "contracts/registry/VoteRegistry.sol#L243-L331"
       description '''
         Gestiona el decremento atómico con guarda anti-underflow (`TallyUnderflow`), la emisión de `VoteUpdated` para auditoría diferencial (VOTAR-326) y las consultas agregadas de participación, votos por candidato y métricas de revoto (`getRevoteStats`).
 
@@ -229,7 +229,7 @@ model {
     auditViewContractSol = codeFile "AuditViewContract.sol" {
       technology "Solidity ^0.8.24"
       summary "Fachada view sin gas ni whenNotPaused para auditoría pública de participación, tallies y recibos"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/audit/AuditViewContract.sol "contracts/audit/AuditViewContract.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/audit/AuditViewContract.sol "contracts/audit/AuditViewContract.sol"
       description '''
         Expone lecturas `view` gratuitas delegando en `MerkleRootStore` y `VoteRegistry`. No aplica `whenNotPaused`, permitiendo auditoría externa incluso durante una pausa de emergencia (UAT-04) y sin revelar identidad del votante.
 
@@ -271,7 +271,7 @@ model {
     merkleRootStoreSol = codeFile "MerkleRootStore.sol" {
       technology "Solidity ^0.8.24"
       summary "Ancla única e inmutable de Merkle Root por comicio, ventana UTC y máquina de estados on-chain"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/merkle/MerkleRootStore.sol "contracts/merkle/MerkleRootStore.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/merkle/MerkleRootStore.sol "contracts/merkle/MerkleRootStore.sol"
       description '''
         Mantiene el estado del comicio (`DRAFT -> CONFIGURED -> OPEN -> CLOSED -> TALLIED`), la ventana temporal sellable (`setElectionWindow` / `lockConfig`) y el sello hermético de padrón (`publishRoot`), rechazando publicaciones tardías cuando el comicio ya está `OPEN`, `CLOSED` o `TALLIED`.
 
@@ -312,7 +312,7 @@ model {
     votarAccessControlSol = codeFile "VotarAccessControl.sol" {
       technology "Solidity ^0.8.24"
       summary "Contrato base abstracto con roles RBAC del protocolo y pausa de emergencia con motivo auditable"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/access/VotarAccessControl.sol "contracts/access/VotarAccessControl.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/access/VotarAccessControl.sol "contracts/access/VotarAccessControl.sol"
       description '''
         Combina OpenZeppelin `AccessControl` y `Pausable`. Define los cinco roles del sistema (`PAUSER_ROLE`, `MERKLE_UPDATER_ROLE`, `BALLOT_ROLE`, `ELECTION_ADMIN_ROLE`, `VALIDATOR_ROLE`) y sobrecarga `pause(string reason)` para registrar un motivo explícito en la cadena de auditoría.
 
@@ -353,7 +353,7 @@ model {
     accessControlHarnessSol = codeFile "AccessControlHarness.sol" {
       technology "Solidity ^0.8.24 (Mock / Test)"
       summary "Contrato harness concreto para pruebas unitarias de RBAC y modificador whenNotPaused"
-      link https://github.com/PFISI-Votar/blockchain/blob/dev/contracts/mocks/AccessControlHarness.sol "contracts/mocks/AccessControlHarness.sol"
+      link https://github.com/PFISI-Votar/blockchain/blob/master/contracts/mocks/AccessControlHarness.sol "contracts/mocks/AccessControlHarness.sol"
       description '''
         Expone métodos mínimos (`updateMerkleRoot` y `recordBallotOp`) protegidos por `onlyRole(...)` y `whenNotPaused` para verificar en Hardhat las reglas heredadas de `VotarAccessControl`.
 
